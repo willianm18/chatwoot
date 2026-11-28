@@ -54,15 +54,14 @@ RSpec.describe '/api/v1/widget/contacts', type: :request do
         expect(response).to have_http_status(:success)
       end
 
-      it 'update phone number if valid phone number passed' do
+      it 'keeps a valid phone number as an unverified claim instead of the contact phone' do
         patch '/api/v1/widget/contact',
               params: params.merge({ phone_number: '+245623239' }),
               headers: { 'X-Auth-Token' => token },
               as: :json
-        body = response.parsed_body
-        expect(body['has_phone_number']).to be true
         contact.reload
-        expect(contact.phone_number).to eq('+245623239')
+        expect(contact.phone_number).to eq('+745623239')
+        expect(contact.additional_attributes['claimed_phone_number']).to eq('+245623239')
         expect(response).to have_http_status(:success)
       end
 
@@ -275,6 +274,20 @@ RSpec.describe '/api/v1/widget/contacts', type: :request do
              headers: { 'X-Auth-Token' => token },
              as: :json
         expect(contact.reload.custom_attributes).to eq({})
+      end
+
+      it 'returns presence flags instead of the stored contact details' do
+        contact.update!(email: 'stored@example.com', phone_number: '+15555550100', custom_attributes: { test: 'test', plan: 'pro' })
+
+        post '/api/v1/widget/contact/destroy_custom_attributes',
+             params: params,
+             headers: { 'X-Auth-Token' => token },
+             as: :json
+
+        expect(response).to have_http_status(:success)
+        expect(contact.reload.custom_attributes).to eq({ 'plan' => 'pro' })
+        expect(response.parsed_body).to include('has_email' => true, 'has_name' => true, 'has_phone_number' => true)
+        expect(response.parsed_body.keys).not_to include('email', 'name', 'phone_number', 'custom_attributes', 'additional_attributes')
       end
     end
   end

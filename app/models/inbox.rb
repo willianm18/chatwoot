@@ -23,6 +23,7 @@
 #  prevent_assignment_takeover          :boolean          default(FALSE), not null
 #  reopen_owner                         :integer          default(0), not null
 #  reopen_owner_window_hours            :integer
+#  restrict_assignment_to_working_hours :boolean          default(FALSE), not null
 #  sender_name_type                     :integer          default("friendly"), not null
 #  timezone                             :string           default("UTC")
 #  working_hours_enabled                :boolean          default(FALSE)
@@ -84,6 +85,12 @@ class Inbox < ApplicationRecord
 
   has_one :inbox_assignment_policy, dependent: :destroy
   has_one :assignment_policy, through: :inbox_assignment_policy
+
+  # Round-robin inboxes that hold assignment while closed but have no assignment policy,
+  # which the periodic job would otherwise skip, leaving what arrived while closed unassigned.
+  scope :holding_assignment_without_policy, lambda {
+    where(restrict_assignment_to_working_hours: true, enable_auto_assignment: true).where.missing(:inbox_assignment_policy)
+  }
   has_one :agent_bot_inbox, dependent: :destroy_async
   has_one :agent_bot, through: :agent_bot_inbox
   has_many :agent_bot_observers, dependent: :destroy_async
@@ -91,7 +98,7 @@ class Inbox < ApplicationRecord
   has_many :webhooks, dependent: :destroy_async
   has_many :hooks, dependent: :destroy_async, class_name: 'Integrations::Hook'
 
-  enum sender_name_type: { friendly: 0, professional: 1 }
+  enum :sender_name_type, { friendly: 0, professional: 1 }
 
   before_destroy :capture_filtered_unread_count_user_ids, prepend: true
   after_destroy :delete_round_robin_agents
@@ -106,16 +113,16 @@ class Inbox < ApplicationRecord
   # @param user_ids [Array<Integer>] Array of user IDs to add as members
   # @return [void]
   def add_members(user_ids)
-    inbox_members.create!(user_ids.map { |user_id| { user_id: user_id } })
-    update_account_cache
+    created_members = inbox_members.create!(user_ids.map { |user_id| { user_id: user_id } })
+    update_account_cache if created_members.any?
   end
 
   # Removes multiple members from the inbox
   # @param user_ids [Array<Integer>] Array of user IDs to remove
   # @return [void]
   def remove_members(user_ids)
-    inbox_members.where(user_id: user_ids).destroy_all
-    update_account_cache
+    removed_members = inbox_members.where(user_id: user_ids).destroy_all
+    update_account_cache if removed_members.any?
   end
 
   # Sanitizes inbox name for balanced email provider compatibility
@@ -221,6 +228,12 @@ class Inbox < ApplicationRecord
 
   def auto_assignment_v2_enabled?
     account.feature_enabled?('assignment_v2')
+  end
+
+  # Closed by the weekly schedule, with the inbox set to hold assignment until it opens.
+  # `out_of_office?` is already false whenever business hours are off.
+  def assignment_closed?
+    restrict_assignment_to_working_hours? && out_of_office?
   end
 
   # Callers (Reauthorizable) only invoke this on a real transition, so the previous

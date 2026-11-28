@@ -14,13 +14,6 @@
 #  account_id   :bigint           not null
 #  assistant_id :bigint           not null
 #
-# Indexes
-#
-#  idx_cap_faq_suggestions_on_account_assistant_status_language  (account_id,assistant_id,status,language)
-#  index_captain_faq_suggestions_on_account_id                   (account_id)
-#  index_captain_faq_suggestions_on_assistant_id                 (assistant_id)
-#  vector_idx_captain_faq_suggestions_embedding                  (embedding) USING ivfflat
-#
 class Captain::FaqSuggestion < ApplicationRecord
   self.table_name = 'captain_faq_suggestions'
 
@@ -32,7 +25,7 @@ class Captain::FaqSuggestion < ApplicationRecord
            inverse_of: :faq_suggestion
   has_neighbors :embedding, normalize: true
 
-  enum status: { open: 0, approved: 1, dismissed: 2 }
+  enum :status, { open: 0, approved: 1, dismissed: 2 }
 
   validates :question, :answer, :language, presence: true
 

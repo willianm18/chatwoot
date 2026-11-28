@@ -10,6 +10,7 @@
           "ZAPI_DESC": "Conectar mediante la API no oficial Z-API",
           "NATIVE": "WhatsApp (nativo)",
           "NATIVE_DESC": "Conectar mediante una API no oficial, vinculando como en WhatsApp Web, sin proveedor externo",
+          "NATIVE_CONNECTOR_NOT_RUNNING": "El conector de WhatsApp no está en ejecución en esta instalación, así que no se puede crear una bandeja nativa ahora. Quien administra el servidor puede ver el motivo en la página de salud del Super Admin.",
           "UAZAPI": "Uazapi",
           "UAZAPI_DESC": "Conectar mediante la API no oficial de Uazapi, en tu propia instancia"
         },
@@ -91,8 +92,16 @@
             "PROXY_URL": {
               "LABEL": "Proxy (opcional)",
               "PLACEHOLDER": "socks5://usuario:contraseña{'@'}host:puerto",
-              "DESCRIPTION": "El WhatsApp de esta bandeja sale por esta dirección. Déjalo vacío para conectar directamente. Las llamadas de WhatsApp no pasan por un proxy: guardar uno desactiva las llamadas de esta bandeja.",
+              "DESCRIPTION": "El WhatsApp de esta bandeja sale por esta dirección. Déjalo vacío para conectar directamente.",
               "ERROR": "Usa una dirección http, https o socks5 con host"
+            },
+            "HISTORY_MEDIA": {
+              "TITLE": "Archivos del historial importado",
+              "DESCRIPTION": "El historial importado llega sin sus archivos. Con esta opción activada, las imágenes, audios y documentos se descargan en segundo plano después de la importación, de los más nuevos a los más antiguos, mientras WhatsApp todavía los tenga. Los archivos más antiguos se pueden descargar desde la conversación.",
+              "FETCH_LABEL": "Descargar los archivos automáticamente",
+              "DAYS_LABEL": "Solo archivos de los últimos (días)",
+              "DAYS_ERROR": "Ingresa un número entero de días mayor que cero.",
+              "SAVE": "Guardar"
             }
           }
         },
@@ -276,7 +285,9 @@
         "TITLE": "Horario de almuerzo",
         "HELP": "Una única pausa diaria (igual todos los días) dentro del horario comercial. Durante ella la bandeja se considera cerrada y se envía el mensaje de ausencia.",
         "VALIDATION_ERROR": "La hora de fin debe ser posterior a la de inicio."
-      }
+      },
+      "RESTRICT_ASSIGNMENT": "Solo asignar conversaciones dentro del horario de atención",
+      "RESTRICT_ASSIGNMENT_HELP": "Fuera del horario indicado arriba, los agentes no pueden asignar conversaciones de esta bandeja, ni a sí mismos ni a otras personas, y la asignación automática no las reparte. Con la asignación V2, lo que llegó con la bandeja cerrada se reparte cuando abre. Los administradores pueden asignar en cualquier momento."
     }
   }
 }

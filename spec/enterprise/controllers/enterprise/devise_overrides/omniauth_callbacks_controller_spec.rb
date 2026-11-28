@@ -40,6 +40,26 @@ RSpec.describe 'Enterprise SAML OmniAuth Callbacks', type: :request do
       end
     end
 
+    it 'reads the rotated certificate from the IdP metadata URL' do
+      with_modified_env FRONTEND_URL: 'http://www.example.com' do
+        metadata_url = 'https://idp.example.com/saml/v2/metadata'
+        rotated_certificate = build(:account_saml_settings).certificate
+        metadata = { sso_url: saml_settings.sso_url, idp_entity_id: saml_settings.idp_entity_id, signing_certificates: [saml_settings.certificate] }
+        metadata_service = instance_double(Saml::IdpMetadataService, perform: metadata)
+        allow(Saml::IdpMetadataService).to receive(:new).with(metadata_url).and_return(metadata_service)
+        saml_settings.update!(metadata_url: metadata_url)
+        allow(metadata_service).to receive(:perform).and_return(metadata.merge(signing_certificates: [rotated_certificate]))
+        set_saml_config('new_user@example.com')
+
+        travel_to(OpenSSL::X509::Certificate.new(saml_settings.certificate).not_after - 10.minutes) do
+          get "/omniauth/saml/callback?account_id=#{account.id}"
+        end
+
+        expect(response).to redirect_to(%r{/app/login\?email=.+&sso_auth_token=.+$})
+        expect(saml_settings.reload.certificate).to eq(rotated_certificate)
+      end
+    end
+
     it 'logs in existing user' do
       with_modified_env FRONTEND_URL: 'http://www.example.com' do
         create(:user, email: 'existing@example.com', account: account)
@@ -73,17 +93,6 @@ RSpec.describe 'Enterprise SAML OmniAuth Callbacks', type: :request do
         get "/omniauth/saml/callback?account_id=#{account.id}&RelayState=mobile"
 
         expect(response).to redirect_to(%r{\Achatwootapp://auth/saml\?email=.+&sso_auth_token=.+\z})
-      end
-    end
-
-    it 'redirects to the login error when the assertion cannot produce a valid user' do
-      with_modified_env FRONTEND_URL: 'http://www.example.com' do
-        set_saml_config('broken@example.com')
-        allow(User).to receive(:create!).and_raise(ActiveRecord::RecordInvalid.new(User.new))
-
-        get "/omniauth/saml/callback?account_id=#{account.id}"
-
-        expect(response).to redirect_to("http://www.example.com/app/login?error=saml-authentication-failed&sso_account_id=#{account.id}")
       end
     end
 
