@@ -6,12 +6,26 @@
 #
 # Adding a language means adding fazer_ai.<locale>.yml. Nothing else changes.
 pt_BR:
+  whatsapp_catalog:
+    price: '%{unit} %{number}'
+    separator: ','
+    delimiter: '.'
+    product_unreadable: Mensagem com um produto do catálogo. Veja no WhatsApp.
+    order_title: Pedido %{id}
+    item_count:
+      one: 1 item
+      other: '%{count} itens'
+    estimated_total: '%{total} (total estimado)'
   internal_chat:
     default_category_name: Canais
     default_channel_name: Geral
     messages:
       deleted: Esta mensagem foi excluída
   errors:
+    attachments:
+      video_note:
+        with_text: O vídeo recado não leva texto. Envie o texto numa mensagem separada.
+        not_alone: O vídeo recado vai sozinho. Envie os outros arquivos em mensagens separadas.
     articles:
       invalid_sort: Ordenação de artigos desconhecida. Use updated_at, created_at, title ou views, com - na frente para ordem decrescente.
     request:
@@ -32,6 +46,7 @@ pt_BR:
       cannot_delete_processed: Não é possível excluir uma mensagem agendada que já foi enviada ou falhou
     conversations:
       already_assigned: "%{agent_name} já está atendendo esta conversa."
+      outside_working_hours: "Esta caixa está fora do horário de funcionamento, então as conversas dela não podem ser atribuídas agora."
     conversation_pins:
       limit_reached: Você pode fixar no máximo %{limit} conversas.
       conversation_resolved: Não é possível fixar uma conversa resolvida.
@@ -41,12 +56,6 @@ pt_BR:
       messaging_window_closed: A janela de resposta da Meta para este contato fechou. Ela reabre quando o contato enviar uma nova mensagem.
       messaging_window_closed_for_automation: A Meta só aceita resposta automática até 24 horas depois da última mensagem do contato. Assuma a conversa para responder como agente.
     whatsapp:
-      calls:
-        group_not_supported: Não é possível ligar para um grupo
-        proxy_unsupported: 'As ligações do WhatsApp não passam por proxy. Remova o proxy desta caixa de entrada para ligar as chamadas.'
-        connector_without_calls: 'O conector de WhatsApp desta instalação não leva a voz das ligações: ele precisa de WAC_CALLS_UDP_PORT definido e dessa porta publicada em UDP.'
-        provider_unsupported: 'Este provedor de WhatsApp não faz ligações.'
-        channel_voice_required: 'As ligações não estão disponíveis no plano desta conta.'
       group_announcement_only: Somente administradores podem enviar mensagens neste grupo
       group_description_cannot_be_removed: O WhatsApp não permite remover a descrição de um grupo depois que ela existe. Substitua o texto em vez de apagá-lo.
     inboxes:
@@ -186,3 +195,61 @@ pt_BR:
       handled_count: Conversas atendidas
       avg_customer_waiting_time: Tempo médio de espera do cliente
       resolution_count: Contagem de Resolução
+  super_admin:
+    instance_status:
+      whatsapp_connector:
+        label: 'Conector do WhatsApp (nativo)'
+        running: 'rodando'
+        not_running: 'parado'
+        unreachable: 'não foi possível ler: %{error}'
+        instance: 'Conector do WhatsApp %{id}'
+        start_error: 'Erro ao iniciar o conector do WhatsApp (%{instance})'
+    accounts:
+      agent_restrictions: 'Restrições de agente'
+      agent_restrictions_hint: 'Salvas junto com o formulário acima.'
+    settings:
+      pages:
+        branding: 'Marca'
+        branding_description: 'O nome, os logos e os links que esta instalação mostra. Salvos aqui, eles têm prioridade sobre as variáveis de marca do ambiente.'
+    app_configs:
+      branding:
+        invalid_color: 'A cor da marca precisa ser uma cor hexadecimal, como #1f93ff.'
+      general:
+        invalid_message_search_min_query_length: 'O tamanho mínimo do termo na busca de mensagens precisa ser um número inteiro, 0 ou maior.'
+      fields:
+        INSTALLATION_NAME:
+          title: 'Nome da instalação'
+          description: 'O nome mostrado no painel, no título da página e nos e-mails.'
+        LOGO_THUMBNAIL:
+          title: 'Miniatura do logo'
+          description: 'A imagem quadrada usada como favicon (512 × 512 px).'
+        LOGO:
+          title: 'Logo'
+          description: 'O logo do painel e da tela de login.'
+        LOGO_DARK:
+          title: 'Logo para o modo escuro'
+          description: 'O logo do painel e da tela de login no modo escuro.'
+        LOGO_EMAIL:
+          title: 'Logo dos e-mails'
+          description: 'O logo no topo dos e-mails enviados. Só PNG, JPG ou GIF: os clientes de e-mail não exibem SVG. Se ficar vazio, usa o logo acima quando ele estiver num desses formatos.'
+        BRAND_NAME:
+          title: 'Nome da marca'
+          description: 'O nome usado nos e-mails e no widget.'
+        BRAND_URL:
+          title: 'URL da marca'
+          description: 'Para onde aponta a linha "Powered by" dos e-mails.'
+        WIDGET_BRAND_URL:
+          title: 'URL da marca no widget'
+          description: 'Para onde aponta a linha "Powered by" do widget.'
+        BRAND_COLOR:
+          title: 'Cor da marca'
+          description: 'Cor hexadecimal usada nos e-mails e no tema do app, como #1f93ff.'
+        TERMS_URL:
+          title: 'URL dos termos de uso'
+          description: 'Aparece na tela de cadastro.'
+        PRIVACY_URL:
+          title: 'URL da política de privacidade'
+          description: 'Aparece no app.'
+        DISPLAY_MANIFEST:
+          title: 'Metadados do Chatwoot'
+          description: 'Mostra os favicons padrão do Chatwoot e os avisos de atualização.'

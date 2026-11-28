@@ -13,6 +13,7 @@ import {
   timeZoneOptions,
 } from '../helpers/businessHour';
 import NextButton from 'dashboard/components-next/button/Button.vue';
+import { weekdayName } from 'shared/helpers/localizedDate';
 import ComboBox from 'dashboard/components-next/combobox/ComboBox.vue';
 import InboxLunchBreak from 'dashboard/components/custom/InboxLunchBreak.vue';
 
@@ -41,24 +42,19 @@ export default {
   data() {
     return {
       isBusinessHoursEnabled: false,
+      restrictAssignment: false,
       unavailableMessage: '',
       lunchBreak: {},
       isLunchBreakValid: true,
       timeZone: DEFAULT_TIMEZONE,
-      dayNames: {
-        0: 'Sunday',
-        1: 'Monday',
-        2: 'Tuesday',
-        3: 'Wednesday',
-        4: 'Thursday',
-        5: 'Friday',
-        6: 'Saturday',
-      },
       timeSlots: [...defaultTimeSlot],
     };
   },
   computed: {
     ...mapGetters({ uiFlags: 'inboxes/getUIFlags' }),
+    dayNames() {
+      return [0, 1, 2, 3, 4, 5, 6].map(weekdayName);
+    },
     hasError() {
       if (!this.isBusinessHoursEnabled) return false;
       if (!this.isLunchBreakValid) return true;
@@ -98,6 +94,7 @@ export default {
     setDefaults() {
       const {
         working_hours_enabled: isEnabled = false,
+        restrict_assignment_to_working_hours: restrictAssignment = false,
         out_of_office_message: unavailableMessage,
         working_hours: timeSlots = [],
         custom_lunch_break: lunchBreak = {},
@@ -107,6 +104,7 @@ export default {
         ? timeSlotParse(timeSlots)
         : defaultTimeSlot;
       this.isBusinessHoursEnabled = isEnabled;
+      this.restrictAssignment = restrictAssignment;
       this.unavailableMessage = unavailableMessage || '';
       this.lunchBreak = { ...(lunchBreak || {}) };
       this.timeSlots = slots;
@@ -125,6 +123,7 @@ export default {
           id: this.inbox.id,
           formData: false,
           working_hours_enabled: this.isBusinessHoursEnabled,
+          restrict_assignment_to_working_hours: this.restrictAssignment,
           out_of_office_message: this.unavailableMessage,
           working_hours: timeSlotTransform(this.timeSlots),
           custom_lunch_break: this.lunchBreak,
@@ -227,6 +226,15 @@ export default {
             </tbody>
           </table>
         </div>
+        <SettingsToggleSection
+          v-model="restrictAssignment"
+          compact
+          class="mt-6"
+          :header="$t('INBOX_MGMT.BUSINESS_HOURS.RESTRICT_ASSIGNMENT')"
+          :description="
+            $t('INBOX_MGMT.BUSINESS_HOURS.RESTRICT_ASSIGNMENT_HELP')
+          "
+        />
       </div>
       <div class="w-full flex justify-end items-center py-4 mt-2">
         <NextButton

@@ -111,3 +111,6 @@ local/
 Procfile.worktree
 .nodeterm/project.json
 .superpowers/
+
+# Cache that `rake ruby_llm:refresh_models` writes next to the model registry
+config/llm_models.json.published.json

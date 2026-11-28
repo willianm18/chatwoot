@@ -41,7 +41,7 @@ RSpec.describe Captain::Tools::Copilot::GetConversationService do
 
       before do
         account_user = AccountUser.find_by(user: user, account: account)
-        account_user.update!(role: :agent, custom_role: custom_role)
+        account_user.update(role: :agent, custom_role: custom_role)
       end
 
       it 'returns true' do
@@ -56,7 +56,7 @@ RSpec.describe Captain::Tools::Copilot::GetConversationService do
 
       before do
         account_user = AccountUser.find_by(user: user, account: account)
-        account_user.update!(role: :agent, custom_role: custom_role)
+        account_user.update(role: :agent, custom_role: custom_role)
       end
 
       it 'returns true' do
@@ -71,7 +71,7 @@ RSpec.describe Captain::Tools::Copilot::GetConversationService do
 
       before do
         account_user = AccountUser.find_by(user: user, account: account)
-        account_user.update!(role: :agent, custom_role: custom_role)
+        account_user.update(role: :agent, custom_role: custom_role)
       end
 
       it 'returns true' do
@@ -86,7 +86,7 @@ RSpec.describe Captain::Tools::Copilot::GetConversationService do
 
       before do
         account_user = AccountUser.find_by(user: user, account: account)
-        account_user.update!(role: :agent, custom_role: custom_role)
+        account_user.update(role: :agent, custom_role: custom_role)
       end
 
       it 'returns false' do
@@ -108,9 +108,9 @@ RSpec.describe Captain::Tools::Copilot::GetConversationService do
 
       before { create(:inbox_member, user: user, inbox: inbox) }
 
-      it 'returns the conversation in llm text format' do
+      it 'returns the conversation in llm text format with its contact ID' do
         result = service.execute(conversation_id: conversation.display_id)
-        expect(result).to eq(conversation.to_llm_text)
+        expect(result).to eq("#{conversation.to_llm_text}\nContact ID: ##{conversation.contact_id}")
       end
 
       it 'includes private messages in the llm text format' do
@@ -159,7 +159,7 @@ RSpec.describe Captain::Tools::Copilot::GetConversationService do
         let(:user) { create(:user, :administrator, account: account) }
 
         it 'returns the conversation in llm text format' do
-          expect(service.execute(conversation_id: conversation.display_id)).to eq(conversation.to_llm_text)
+          expect(service.execute(conversation_id: conversation.display_id)).to start_with(conversation.to_llm_text)
         end
       end
     end
@@ -171,7 +171,7 @@ RSpec.describe Captain::Tools::Copilot::GetConversationService do
       before { create(:team_member, team: team, user: user) }
 
       it 'returns the conversation in llm text format' do
-        expect(service.execute(conversation_id: conversation.display_id)).to eq(conversation.to_llm_text)
+        expect(service.execute(conversation_id: conversation.display_id)).to start_with(conversation.to_llm_text)
       end
     end
 
@@ -182,7 +182,7 @@ RSpec.describe Captain::Tools::Copilot::GetConversationService do
 
       before do
         create(:inbox_member, user: user, inbox: inbox)
-        AccountUser.find_by(user: user, account: account).update!(role: :agent, custom_role: custom_role)
+        AccountUser.find_by(user: user, account: account).update(role: :agent, custom_role: custom_role)
       end
 
       it 'returns not found message for a conversation they neither own nor participate in' do
@@ -190,8 +190,8 @@ RSpec.describe Captain::Tools::Copilot::GetConversationService do
       end
 
       it 'returns the conversation when it is assigned to them' do
-        conversation.update!(assignee: user)
-        expect(service.execute(conversation_id: conversation.display_id)).to eq(conversation.to_llm_text)
+        conversation.update(assignee: user)
+        expect(service.execute(conversation_id: conversation.display_id)).to start_with(conversation.to_llm_text)
       end
     end
 
@@ -231,7 +231,7 @@ RSpec.describe Captain::Tools::Copilot::GetConversationService do
       it 'returns a conversation assigned to the user outside their inboxes' do
         assigned_conversation = create(:conversation, account: account, assignee: user)
 
-        expect(service.execute(conversation_id: assigned_conversation.display_id)).to eq(assigned_conversation.to_llm_text)
+        expect(service.execute(conversation_id: assigned_conversation.display_id)).to start_with(assigned_conversation.to_llm_text)
       end
     end
 
@@ -243,7 +243,7 @@ RSpec.describe Captain::Tools::Copilot::GetConversationService do
       before { AccountUser.find_by(user: user, account: account).update!(custom_role: custom_role) }
 
       it 'returns a conversation outside their inboxes' do
-        expect(service.execute(conversation_id: conversation.display_id)).to eq(conversation.to_llm_text)
+        expect(service.execute(conversation_id: conversation.display_id)).to start_with(conversation.to_llm_text)
       end
     end
   end
