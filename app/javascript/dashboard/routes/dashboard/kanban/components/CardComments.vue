@@ -1,12 +1,13 @@
 <script setup>
 import { ref, computed } from 'vue';
-import { format, parseISO } from 'date-fns';
+import { parseISO } from 'date-fns';
 import { useStore, useMapGetter } from 'dashboard/composables/store';
 import { useI18n } from 'vue-i18n';
 import FullEditor from 'dashboard/components/widgets/WootWriter/FullEditor.vue';
 import Icon from 'dashboard/components-next/icon/Icon.vue';
 import { ARTICLE_EDITOR_MENU_OPTIONS } from 'dashboard/constants/editor';
 import { useMessageFormatter } from 'shared/composables/useMessageFormatter';
+import { formatLocalized } from 'shared/helpers/localizedDate';
 
 const props = defineProps({
   boardId: { type: [String, Number], required: true },
@@ -32,7 +33,7 @@ const sortedComments = computed(() =>
 );
 
 const formatStamp = iso =>
-  iso ? format(parseISO(iso), 'd MMM yyyy, HH:mm') : '';
+  iso ? formatLocalized(parseISO(iso), 'd MMM yyyy, HH:mm') : '';
 
 // Inline images render small; clicking one opens it full-size in a new tab.
 const openImageInNewTab = event => {
