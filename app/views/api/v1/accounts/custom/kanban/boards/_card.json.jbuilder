@@ -9,7 +9,7 @@ json.label_ids card.labels.map(&:id)
 json.comments card.comments.includes(:user) do |comment|
   json.id comment.id
   json.author_id comment.user_id
-  json.author_name comment.user.name
+  json.author_name comment.user&.name
   json.content comment.content
   json.created_at comment.created_at
 end
