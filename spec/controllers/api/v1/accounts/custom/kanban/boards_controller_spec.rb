@@ -50,6 +50,20 @@ RSpec.describe 'Kanban boards API', type: :request do
       get "/api/v1/accounts/#{account.id}/custom/kanban/boards/#{board.id}", headers: owner.create_new_auth_token, as: :json
       expect(response).to have_http_status(:not_found)
     end
+
+    it 'renders without the member whose user was deleted' do
+      board = create_board(owner)
+      ghost = create(:user, account: account, role: :agent)
+      board.members.create!(user: ghost)
+      # Simulate the account dropping the agent: the user row goes, the membership is left orphaned.
+      ghost.delete
+
+      get "/api/v1/accounts/#{account.id}/custom/kanban/boards/#{board.id}", headers: owner.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:success)
+      member_ids = response.parsed_body['members'].map { |m| m['user_id'] }
+      expect(member_ids).to contain_exactly(owner.id)
+    end
   end
 
   describe 'DELETE destroy' do

@@ -8,7 +8,7 @@ end
 json.labels @board.labels.order(:name) do |label|
   json.partial! 'api/v1/accounts/custom/kanban/boards/label', label: label
 end
-json.members @board.members.includes(:user) do |member|
+json.members @board.members.includes(:user).select(&:user) do |member|
   json.user_id member.user_id
   json.name member.user.name
   json.thumbnail member.user.avatar_url

@@ -1,5 +1,5 @@
 json.payload do
-  json.array! @members do |member|
+  json.array! @members.select(&:user) do |member|
     json.id member.id
     json.user_id member.user_id
     json.name member.user.name
