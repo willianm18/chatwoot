@@ -90,5 +90,36 @@ RSpec.describe 'Conversation Forwards API', type: :request do
       expect(response).to have_http_status(:success)
       expect(response.parsed_body['payload']).to eq([])
     end
+
+    it 'includes a group with a thread on the source inbox and flags it' do
+      group = create(:contact, account: account, name: 'Grupo Financeiro', phone_number: nil,
+                               group_type: :group, identifier: '120363000000000000@g.us')
+      create(:contact_inbox, contact: group, inbox: inbox, source_id: '120363000000000000@g.us')
+
+      get contacts_api_v1_account_conversation_forwards_url(account_id: account.id, conversation_id: conversation.display_id),
+          params: { q: 'Grupo' },
+          headers: agent.create_new_auth_token,
+          as: :json
+
+      expect(response).to have_http_status(:success)
+      payload = response.parsed_body['payload']
+      expect(payload.map { |c| c['id'] }).to contain_exactly(group.id)
+      expect(payload.first['is_group']).to be(true)
+    end
+
+    it 'excludes a group without a thread on the source inbox' do
+      other_inbox = create(:channel_whatsapp, account: account, provider: 'baileys', sync_templates: false,
+                                              validate_provider_config: false).inbox
+      group = create(:contact, account: account, name: 'Grupo Externo', phone_number: nil,
+                               group_type: :group, identifier: '120363999999999999@g.us')
+      create(:contact_inbox, contact: group, inbox: other_inbox, source_id: '120363999999999999@g.us')
+
+      get contacts_api_v1_account_conversation_forwards_url(account_id: account.id, conversation_id: conversation.display_id),
+          params: { q: 'Grupo' },
+          headers: agent.create_new_auth_token,
+          as: :json
+
+      expect(response.parsed_body['payload']).to eq([])
+    end
   end
 end

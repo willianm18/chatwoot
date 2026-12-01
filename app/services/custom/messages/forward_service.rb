@@ -11,7 +11,6 @@ class Custom::Messages::ForwardService
   FORWARDABLE_FILE_TYPES = %w[image audio video file].freeze
 
   def perform
-    validate_source_conversation!
     validate_source_inbox!
     validate_target_contact!
     messages = load_forwardable_messages!
@@ -26,12 +25,6 @@ class Custom::Messages::ForwardService
     @source_inbox ||= conversation.inbox
   end
 
-  # Phase 1 forwards 1:1 conversations only. A group source message can come from a LID
-  # participant with no phone, which the target resolution cannot address; gate it out.
-  def validate_source_conversation!
-    raise ArgumentError, 'Forwarding from a group conversation is not supported' if conversation.group_type_group?
-  end
-
   def validate_source_inbox!
     channel = source_inbox.channel
     return if channel.is_a?(Channel::Whatsapp) && (channel.session_provider? || channel.provider == 'baileys')
@@ -39,9 +32,12 @@ class Custom::Messages::ForwardService
     raise ArgumentError, 'Forwarding is only available on native WhatsApp inboxes'
   end
 
-  # A native WhatsApp contact is addressed by phone number; without one there is no
-  # source_id to open a conversation with.
+  # A native WhatsApp contact is addressed by its contact_inbox source_id. An individual
+  # needs a phone number to derive one; a group is addressed by its JID and already has a
+  # thread, so it is accepted without a phone.
   def validate_target_contact!
+    return if target_contact.group_type_group?
+
     raise ArgumentError, 'This contact has no phone number' if target_contact.phone_number.blank?
   end
 
@@ -84,6 +80,10 @@ class Custom::Messages::ForwardService
   def resolve_target_conversation!
     existing = target_contact.conversations.where(inbox: source_inbox).order(:created_at).last
     return existing if existing
+
+    # A group is addressed only by its already-synced thread; there is no phone to build a
+    # new contact_inbox from, so refuse rather than fall into the individual builder below.
+    raise ArgumentError, 'This group has no conversation on this inbox to forward into' if target_contact.group_type_group?
 
     contact_inbox = ::ContactInboxWithContactBuilder.new(
       inbox: source_inbox,

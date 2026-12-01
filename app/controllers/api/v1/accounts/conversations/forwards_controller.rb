@@ -25,9 +25,12 @@ class Api::V1::Accounts::Conversations::ForwardsController < Api::V1::Accounts::
     @contacts = if query.blank?
                   Contact.none
                 else
+                  # Reachable targets are individuals with a phone (to derive a source_id)
+                  # or groups (addressed by their already-synced JID thread).
+                  reachable = Contact.where.not(phone_number: [nil, '']).or(Contact.where(group_type: :group))
                   @conversation.inbox.contacts
                                .where('contacts.name ILIKE :q OR contacts.phone_number ILIKE :q', q: "%#{query}%")
-                               .where.not(phone_number: [nil, ''])
+                               .merge(reachable)
                                .distinct
                                .order(:name)
                                .limit(20)
@@ -43,7 +46,8 @@ class Api::V1::Accounts::Conversations::ForwardsController < Api::V1::Accounts::
       name: contact.name,
       phone_number: contact.phone_number,
       email: contact.email,
-      thumbnail: contact.avatar_url
+      thumbnail: contact.avatar_url,
+      is_group: contact.group_type_group?
     }
   end
 
