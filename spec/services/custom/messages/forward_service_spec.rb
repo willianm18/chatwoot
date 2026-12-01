@@ -105,15 +105,54 @@ RSpec.describe Custom::Messages::ForwardService do
       expect { forward([message.id]) }.to raise_error(ArgumentError, /cannot be forwarded/)
     end
 
-    it 'refuses forwarding from a group conversation' do
+    it 'forwards a message that lives inside a group to an individual target' do
       group_conversation = create(:conversation, account: account, inbox: inbox, group_type: :group)
       message = create(:message, account: account, inbox: inbox, conversation: group_conversation,
-                                 message_type: :incoming, content: 'oi grupo')
+                                 message_type: :incoming, content: 'repasse do grupo')
+
+      target = described_class.new(conversation: group_conversation, message_ids: [message.id],
+                                   target_contact: target_contact, user: agent).perform
+
+      expect(target.contact).to eq(target_contact)
+      expect(target.messages.outgoing.last.content).to eq('repasse do grupo')
+    end
+
+    context 'when the target is a group' do
+      let(:group_contact) do
+        create(:contact, account: account, phone_number: nil, group_type: :group,
+                         identifier: '120363000000000000@g.us')
+      end
+      let(:group_contact_inbox) do
+        create(:contact_inbox, contact: group_contact, inbox: inbox, source_id: '120363000000000000')
+      end
+      let!(:group_conversation) do
+        create(:conversation, account: account, inbox: inbox, contact: group_contact,
+                              contact_inbox: group_contact_inbox, group_type: :group)
+      end
+
+      def forward_to_group(message_ids)
+        described_class.new(conversation: source_conversation, message_ids: message_ids,
+                            target_contact: group_contact, user: agent).perform
+      end
+
+      it 'forwards into the group existing conversation' do
+        message = create(:message, account: account, inbox: inbox, conversation: source_conversation,
+                                   message_type: :incoming, content: 'manda pro grupo')
+
+        expect { forward_to_group([message.id]) }.not_to change(Conversation, :count)
+        expect(group_conversation.reload.messages.outgoing.last.content).to eq('manda pro grupo')
+      end
+    end
+
+    it 'raises for an individual target without a phone number' do
+      no_phone = create(:contact, account: account, phone_number: nil)
+      message = create(:message, account: account, inbox: inbox, conversation: source_conversation,
+                                 message_type: :incoming, content: 'oi')
 
       expect do
-        described_class.new(conversation: group_conversation, message_ids: [message.id],
-                            target_contact: target_contact, user: agent).perform
-      end.to raise_error(ArgumentError, /group/)
+        described_class.new(conversation: source_conversation, message_ids: [message.id],
+                            target_contact: no_phone, user: agent).perform
+      end.to raise_error(ArgumentError, /phone number/)
     end
   end
 end

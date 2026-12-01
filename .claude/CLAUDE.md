@@ -151,6 +151,25 @@ fluxo da skill `sync-fork` não se aplicam como estão.
   `routes/dashboard/conversation/ConversationView.vue` (render do `ConversationForwardOverlay`). i18n das
   chaves `FORWARD.SELECTION_COUNT/N_MESSAGES/CANCEL` no overlay. Design em
   `docs/superpowers/specs/2026-10-31-forward-message-phase2-design.md`.
+  Grupos (2026-12-01): encaminhar passou a aceitar **origem grupo** (gate
+  `validate_source_conversation!` removido do `ForwardService`) e **destino grupo** — a busca
+  `forwards#contacts` inclui grupos (`reachable = telefone presente OU group_type grupo`, `is_group`
+  no JSON), `validate_target_contact!` aceita grupo (sem telefone) e `resolve_target_conversation!`
+  reusa a conversa existente do grupo (grupo sem telefone não cai no builder por telefone). No
+  `ForwardWhatsappPanel.vue`, `selectContact` libera grupo (`!phoneNumber && !isGroup`) e a linha
+  mostra `FORWARD.GROUP_LABEL` quando não há telefone/email. i18n `CONVERSATION.FORWARD.GROUP_LABEL`
+  no overlay (en/pt_BR/es). Design/plano em `docs/superpowers/` (`*-whatsapp-groups-send-and-forward*`).
+  Reverter = restaurar `validate_source_conversation!` e o filtro só-telefone em `forwards#contacts`/
+  `validate_target_contact!`, e tirar o gate de grupo no painel.
+- **Enviar mensagem a um grupo pela página do contato** (2026-12-01) — "Enviar mensagem" num contato-grupo
+  (`group_type === 'group'`) **não abre o composer** (grupo não vira chamado e tem conversa única); vai
+  direto pra conversa existente do grupo. Edição mínima no upstream:
+  `app/javascript/dashboard/components-next/NewConversation/ComposeConversation.vue` — `isGroupContact`
+  + `goToGroupContactConversation` (busca `contactConversations/get`, acha a conversa `group_type` grupo,
+  `router.push`; fallback abre o composer via `popoverRef.show()` se não houver thread) e wrapper
+  `<span @click.stop>` no slot do trigger quando grupo. Design em
+  `docs/superpowers/specs/2026-12-01-whatsapp-groups-send-and-forward-design.md`.
+  Reverter = tirar o `isGroupContact`/`goToGroupContactConversation` e o wrapper `@click.stop`.
 - **Cor por caixa** (`custom_color` em `inboxes`) — cada caixa tem uma cor (paleta fixa de 10) que tinge a
   etiqueta do nome na lista/cabeçalho e os balões enviados. Edições mínimas no upstream:
   - `app/models/inbox.rb` — `include Custom::InboxCustomColor` (concern nosso com a paleta + validação).

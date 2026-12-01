@@ -55,6 +55,7 @@
       "SUCCESS": "Mensagem encaminhada",
       "ERROR": "Não foi possível encaminhar a mensagem",
       "NO_PHONE": "Este contato não tem telefone",
+      "GROUP_LABEL": "Grupo",
       "ATTACHMENT": "Anexo",
       "SELECTION_COUNT": "{count} selecionadas",
       "N_MESSAGES": "{count} mensagens",

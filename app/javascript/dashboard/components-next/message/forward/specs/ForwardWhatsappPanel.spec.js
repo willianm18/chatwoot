@@ -148,4 +148,26 @@ describe('ForwardWhatsappPanel', () => {
     expect(forwardMessages).not.toHaveBeenCalled();
     expect(alertSpy).toHaveBeenCalled();
   });
+
+  it('forwards to a group contact that has no phone number', async () => {
+    searchContacts.mockResolvedValue([
+      { id: 7, name: 'Grupo Financeiro', phoneNumber: null, isGroup: true },
+    ]);
+    const { wrapper, forwardMessages } = mountPanel();
+
+    await wrapper.find('input').setValue('grupo');
+    await new Promise(resolve => {
+      setTimeout(resolve, 450);
+    });
+    await flushPromises();
+
+    await wrapper.findAll('button')[0].trigger('click');
+    await flushPromises();
+
+    expect(forwardMessages).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ targetContactId: 7 })
+    );
+    expect(wrapper.emitted('forwarded')).toBeTruthy();
+  });
 });

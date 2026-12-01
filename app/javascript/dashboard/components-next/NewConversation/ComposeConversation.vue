@@ -124,6 +124,36 @@ const directUploadsEnabled = computed(
 
 const activeContact = computed(() => contactById.value(props.contactId));
 
+// [fazer.ai fork] A group has a single, already-synced conversation and never becomes a
+// ticket, so the composer has nothing to do for it. "Enviar mensagem" on a group routes
+// straight to that conversation instead of opening the compose popover.
+const isGroupContact = computed(
+  () => activeContact.value?.group_type === 'group'
+);
+
+const goToGroupContactConversation = async () => {
+  await store.dispatch('contactConversations/get', props.contactId);
+  const conversations = store.getters[
+    'contactConversations/getContactConversation'
+  ](props.contactId);
+  const groupConversation = conversations.find(
+    conversation => conversation.group_type === 'group'
+  );
+  // The trigger click was intercepted (@click.stop), so the popover never opened; open it
+  // as a fallback if a group somehow has no synced thread yet.
+  if (!groupConversation) {
+    popoverRef.value?.show();
+    return;
+  }
+  const url = frontendURL(
+    conversationUrl({
+      accountId: route.params.accountId,
+      id: groupConversation.id,
+    })
+  );
+  router.push({ path: url });
+};
+
 const resetContacts = () => {
   contacts.value = [];
 };
@@ -367,7 +397,14 @@ onUnmounted(() => {
     @hide="onPopoverHide"
   >
     <template #default="{ isOpen }">
-      <slot name="trigger" :is-open="isOpen" />
+      <span
+        v-if="isGroupContact"
+        class="inline-flex"
+        @click.stop="goToGroupContactConversation"
+      >
+        <slot name="trigger" :is-open="isOpen" />
+      </span>
+      <slot v-else name="trigger" :is-open="isOpen" />
     </template>
     <template #content>
       <div class="w-full md:w-[42rem] flex flex-col min-w-0">
