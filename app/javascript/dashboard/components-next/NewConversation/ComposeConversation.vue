@@ -127,8 +127,9 @@ const activeContact = computed(() => contactById.value(props.contactId));
 // [fazer.ai fork] A group has a single, already-synced conversation and never becomes a
 // ticket, so the composer has nothing to do for it. "Enviar mensagem" on a group routes
 // straight to that conversation instead of opening the compose popover.
+// `getContactById` runs the contact through camelcaseKeys, so the key here is `groupType`.
 const isGroupContact = computed(
-  () => activeContact.value?.group_type === 'group'
+  () => activeContact.value?.groupType === 'group'
 );
 
 const goToGroupContactConversation = async () => {

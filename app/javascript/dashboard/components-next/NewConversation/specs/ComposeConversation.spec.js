@@ -12,10 +12,11 @@ const { dispatch, push, storeGetters, getterValues } = vi.hoisted(() => ({
     ],
   },
   getterValues: {
+    // getContactById runs the contact through camelcaseKeys, so group_type arrives as groupType.
     'contacts/getContactById': {
       value: id =>
         Number(id) === 999
-          ? { id: 999, group_type: 'group' }
+          ? { id: 999, groupType: 'group' }
           : { id: Number(id) },
     },
     'inboxes/getInboxes': { value: [] },
