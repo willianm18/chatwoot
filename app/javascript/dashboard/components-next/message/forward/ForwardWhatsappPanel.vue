@@ -65,7 +65,8 @@ const onSearch = debounce(async value => {
 
 const selectContact = async contact => {
   if (isForwarding.value) return;
-  if (!contact.phoneNumber) {
+  // A group is addressed by its JID thread, so it has no phone number and is still reachable.
+  if (!contact.phoneNumber && !contact.isGroup) {
     useAlert(t('CONVERSATION.FORWARD.NO_PHONE'));
     return;
   }
@@ -135,7 +136,11 @@ const selectContact = async contact => {
               contact.name
             }}</span>
             <span class="text-xs text-n-slate-11 truncate">
-              {{ contact.phoneNumber || contact.email }}
+              {{
+                contact.phoneNumber ||
+                contact.email ||
+                (contact.isGroup ? t('CONVERSATION.FORWARD.GROUP_LABEL') : '')
+              }}
             </span>
           </span>
         </button>

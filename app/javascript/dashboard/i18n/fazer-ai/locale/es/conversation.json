@@ -55,6 +55,7 @@
       "SUCCESS": "Mensaje reenviado",
       "ERROR": "No se pudo reenviar el mensaje",
       "NO_PHONE": "Este contacto no tiene teléfono",
+      "GROUP_LABEL": "Grupo",
       "ATTACHMENT": "Adjunto",
       "SELECTION_COUNT": "{count} seleccionados",
       "N_MESSAGES": "{count} mensajes",
