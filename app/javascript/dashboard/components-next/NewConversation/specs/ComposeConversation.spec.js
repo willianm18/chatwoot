@@ -57,6 +57,16 @@ describe('ComposeConversation', () => {
     const wrapper = shallowMount(ComposeConversation, {
       props: { contactId: '999' },
       slots: { trigger: '<button class="trig" />' },
+      // shallowMount does not render a stub's default slot by default, so use a stub that
+      // renders it to reach the group-trigger interception.
+      global: {
+        stubs: {
+          Popover: {
+            name: 'Popover',
+            template: '<div><slot :is-open="false" /></div>',
+          },
+        },
+      },
     });
 
     await wrapper.find('span.inline-flex').trigger('click');

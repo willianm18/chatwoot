@@ -123,7 +123,7 @@ RSpec.describe Custom::Messages::ForwardService do
                          identifier: '120363000000000000@g.us')
       end
       let(:group_contact_inbox) do
-        create(:contact_inbox, contact: group_contact, inbox: inbox, source_id: '120363000000000000@g.us')
+        create(:contact_inbox, contact: group_contact, inbox: inbox, source_id: '120363000000000000')
       end
       let!(:group_conversation) do
         create(:conversation, account: account, inbox: inbox, contact: group_contact,
