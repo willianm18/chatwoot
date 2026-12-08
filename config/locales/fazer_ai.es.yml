@@ -42,8 +42,22 @@ es:
       scheduled_message:
         delay_out_of_range: El retraso debe estar entre 1 minuto y 999 días
         content_attachment_or_template_required: El mensaje programado debe tener contenido, un archivo adjunto o una plantilla
+      interactive_list:
+        params_invalid: La acción de lista interactiva necesita exactamente una lista
+        body_required: La lista interactiva necesita un texto de mensaje
+        body_too_long: El mensaje de la lista interactiva puede tener como máximo 1024 caracteres
+        button_text_required: La lista interactiva necesita un texto para el botón
+        button_text_too_long: El texto del botón de la lista interactiva puede tener como máximo 20 caracteres
+        button_text_format: "El texto del botón de la lista interactiva no puede tener emojis ni formato como *, _, ~ o `"
+        items_count: La lista interactiva necesita entre 1 y 10 opciones
+        items_invalid: Cada opción de la lista interactiva necesita un título
+        item_title_required: Cada opción de la lista interactiva necesita un título
+        item_title_too_long: El título de una opción de la lista interactiva puede tener como máximo 24 caracteres
+        item_description_too_long: La descripción de una opción de la lista interactiva puede tener como máximo 72 caracteres
+        item_titles_not_unique: Los títulos de las opciones de la lista interactiva deben ser distintos entre sí
     scheduled_messages:
       cannot_delete_processed: No se puede eliminar un mensaje programado que ya se envió o que falló
+      cancel_not_allowed: Solo su autor, un administrador o quien tenga acceso a la bandeja por la que sale puede eliminar este mensaje programado.
     conversations:
       already_assigned: "%{agent_name} ya está atendiendo esta conversación."
       outside_working_hours: "Esta bandeja está fuera de su horario de atención, así que sus conversaciones no se pueden asignar ahora."
@@ -56,6 +70,10 @@ es:
       messaging_window_closed: La ventana de respuesta de Meta para este contacto se cerró. Se reabre cuando el contacto envíe un mensaje nuevo.
       messaging_window_closed_for_automation: Meta solo acepta respuestas automáticas hasta 24 horas después del último mensaje del contacto. Toma la conversación para responder como agente.
     whatsapp:
+      group_address_unknown: No se envió porque esta conversación no registra a qué grupo de WhatsApp pertenece.
+      group_provider_unsupported: No se envió porque la conexión de WhatsApp de esta bandeja no envía a grupos.
+      send_as_not_allowed: Esta bandeja no puede enviar en este grupo. Elija una bandeja cuyo número esté en el grupo y a la que tenga acceso.
+      send_as_no_longer_allowed: No se envió porque la bandeja elegida para enviar ya no puede responder en este grupo.
       group_announcement_only: Solo los administradores pueden enviar mensajes en este grupo
       group_description_cannot_be_removed: WhatsApp no permite eliminar la descripción de un grupo una vez definida. Reemplace el texto en lugar de borrarlo.
     inboxes:
@@ -108,6 +126,9 @@ es:
       internal_chat_mention: Le mencionaron en %{name}
       internal_chat_new_message: Mensaje nuevo de %{name}
   conversations:
+    groups:
+      moved_to_owner: "Este grupo ahora se atiende en la bandeja %{inbox_name}, conversación #%{conversation_id}. Esta conversación se cerró para que el grupo tenga un solo hilo."
+      owner_changed: "Este grupo ahora se atiende en otra bandeja, donde el próximo mensaje abre una nueva conversación. Esta conversación se cerró y conserva el historial."
     activity:
       group_participants:
         add:
@@ -159,6 +180,7 @@ es:
       no_identifier: El contacto no tiene un identificador de grupo
       no_supported_inbox: No se encontró ninguna bandeja de entrada con soporte de sincronización de grupos para este contacto
       metadata_unavailable: No se pudieron obtener los metadatos del grupo desde el proveedor
+      not_shown_here: Este grupo no se muestra en esta bandeja de entrada, por eso no se sincroniza desde ella.
   recurring_scheduled_messages:
     description:
       daily:

@@ -55,7 +55,7 @@ module GroupConversationHandler # rubocop:disable Metrics/ModuleLength
   end
 
   def find_or_create_group_conversation(group_contact_inbox)
-    @conversation = group_contact_inbox.conversations.where(status: %i[open pending]).last
+    @conversation = group_conversations(group_contact_inbox).last
     if @conversation.present?
       @conversation.update!(group_type: :group) unless @conversation.group_type_group?
       return @conversation
@@ -68,6 +68,25 @@ module GroupConversationHandler # rubocop:disable Metrics/ModuleLength
       contact_inbox_id: group_contact_inbox.id,
       group_type: :group
     )
+  end
+
+  # With WhatsApp groups on, a group is one conversation (GroupAudience): resolved or snoozed, it
+  # takes the group's next message, which reopens it only when a participant wrote it.
+  def group_conversations(group_contact_inbox)
+    conversations = group_contact_inbox.conversations
+    GroupAudience.groups_enabled? ? conversations : conversations.where(status: %i[open pending])
+  end
+
+  # That a contact is in the group, as a message proves, without touching the role an
+  # earlier sync or event recorded: an admin who speaks stays an admin.
+  def track_group_member(group_contact, contact)
+    return if group_contact.blank? || contact.blank?
+
+    member = GroupMember.find_by(group_contact: group_contact, contact: contact)
+    return add_group_member(group_contact, contact) if member.nil?
+
+    member.update!(is_active: true) unless member.is_active?
+    member
   end
 
   def add_group_member(group_contact, contact, role: :member)

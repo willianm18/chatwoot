@@ -241,3 +241,50 @@ app/models/concerns/composed_attachment_checks.rb: Check recorded video notes be
 # combination no client produces; the worst case is a circle in the dashboard for a video the
 # widget plays as a rectangle.
 app/builders/messages/message_builder.rb: Keep source-ID-tagged widget replies as ordinary videos  # PR#1018
+app/services/whatsapp/groups/owner_change.rb: Refresh the roster when a previously hidden group is shown again  # deferred to #1029 (PR#1028 r12)
+app/jobs/whatsapp/session/media_fetch_job.rb: Clear the history-media marker under the same refusal check  # deferred to #1029 (PR#1028 r12)
+app/models/contact_inbox.rb: Enforce single ownership when a membership changes contacts  # deferred to #1029 (PR#1028 r12)
+app/services/whatsapp/groups/admission.rb: Match fresh send reservations on older retried messages  # deferred to #1029 (PR#1028 r12)
+app/services/whatsapp/session/inbound/handlers/base.rb: Drop session edits and revokes for deliberately unfiled messages  # deferred to #1029 (PR#1028 r12)
+app/services/whatsapp/session/inbound/handlers/message_received.rb: Reconcile relayed echoes without the sender’s tracking token  # deferred to #1029 (PR#1028 r11)
+app/services/whatsapp/groups/admission.rb: Exclude retired threads from canonical message lookups  # deferred to #1029 (PR#1028 r11)
+app/services/whatsapp/session/inbound/coverage.rb: Credit a relay to the inbox that actually received it  # deferred to #1029 (PR#1028 r13)
+app/services/whatsapp/groups/owner_change.rb: Apply revokes and edits to history kept in the former owner  # deferred to #1029 (PR#1028 r13)
+app/services/whatsapp/session/outbound/announcement_guard.rb: Evaluate announcement permissions for the selected number  # deferred to #1025 (PR#1030 r1)
+app/services/whatsapp/session/outbound/message_sender.rb: Build quote and reaction keys relative to the sending session  # deferred to #1025 (PR#1030 r1)
+app/builders/messages/message_builder.rb: Validate video notes against the effective sending provider  # deferred to #1025 (PR#1030 r1)
+app/services/whatsapp/groups/send_as.rb: Match inbound group revokes against the actual sending number  # deferred to #1025 (PR#1030 r4)
+app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Check announcement permissions for the number in the composer  # deferred to #1025 (PR#1030 r4)
+app/services/whatsapp/send_on_whatsapp_service.rb: Build Baileys quoted-message keys from the sender's perspective  # deferred to #1025 (PR#1030 r4)
+app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Use the selected inbox's signature for a send-as reply  # deferred to #1025 (PR#1030 r4)
+app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Avoid broadcasting send-as typing from the owner's number  # deferred to #1025 (PR#1030 r4)
+app/javascript/dashboard/api/inbox/message.js: Protect retries when message history omits the sending inbox  # PR#1030 r7: a dashboard served by an old process has no send-as at all; mixed versions are bounded by the deploy, which ships web and workers from one release tag, and the send, retry and delete paths already fail closed on old servers
+app/javascript/dashboard/api/inbox/message.js: Protect deletes when message history omits the sending inbox  # PR#1030 r7: same as the retry entry above
+app/builders/messages/message_builder.rb: Recheck sending-inbox access when toggling an existing reaction  # deferred to #1025 (PR#1030 r8)
+app/builders/messages/message_builder.rb: Reject deliverable message types that would lose the sender pick  # deferred to #1025 (PR#1030 r8)
+config/routes.rb: Make edits fail closed on servers without send-as support  # deferred to #1025 (PR#1030 r8)
+app/services/whatsapp/baileys_handlers/concerns/group_relay_handler.rb: Use the indexed reservation lookup for participant relays  # deferred to #1025 (PR#1030 r8)
+app/javascript/dashboard/components-next/message/MessageMeta.vue: Break message groups when the sending inbox changes  # deferred to #1025 (PR#1030 r8)
+app/services/whatsapp/session/outbound/announcement_guard.rb: Resolve the send-as channel once for the announcement check  # deferred to #1025 (PR#1030 r8)
+app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Record voice notes for the selected sending provider  # deferred to #1025 (PR#1030 r9)
+app/services/whatsapp/session/inbound/coverage.rb: Count confirmed send-as traffic for the sending inbox's coverage  # deferred to #1025 (PR#1030 r9)
+app/services/whatsapp/session/inbound/handlers/message_received.rb: Check the matched reservation under the message lock  # deferred to #1025 (PR#1030 r9)
+app/javascript/dashboard/components/widgets/conversation/GroupSendAsPicker.vue: Preserve the selected number across private notes in the same chat  # deferred to #1025 (PR#1030 r9)
+app/javascript/dashboard/components-next/message/MessageMeta.vue: Keep send-as attribution visible when the inbox name is unavailable  # deferred to #1025 (PR#1030 r9)
+app/services/whatsapp/groups/send_as.rb: Require positive evidence for a legacy group destination  # PR#1033 r6: accepted by the maintainer on 01/12/2026; legacy memberships an API call wrote under another group's id are refused when that id is another group contact's or not a group JID, and the rest is the accepted residual (291 of 291 memberships agreed with their contact on the install measured)
+app/services/whatsapp/groups/send_as.rb: Quarantine conflicting legacy keys from inbound group lookup  # PR#1033 r6: accepted by the maintainer on 01/12/2026; the inbound lookup by source_id predates this PR, tracked in #1025
+app/services/whatsapp/groups/send_as.rb: Preserve confirmed destinations when a group contact is recreated  # deferred to #1025 (PR#1033 r6)
+app/services/contacts/contactable_inboxes_service.rb: Let the global composer find groups without a phone or email  # deferred to #1025 (PR#1033 r7)
+app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Keep split replies in delivery order in conversation history  # deferred to #1040 (PR#1039 r2)
+app/models/contact_inbox.rb: Migrate persisted reply roles before removing the enum value  # PR#1051 r1: maintainer decision on #1050, the reply role ends with no migration, backfill or compatibility
+app/services/whatsapp/groups/auto_show.rb: Preserve first-seen group state across membership cleanup  # PR#1051 r1: the stale contact_inbox purge is upstream, off by default and already drops any group state it deletes, not something this PR introduces
+app/services/whatsapp/groups/move.rb: Preserve the sender of existing replies before moving their inbox  # PR#1055 r1: maintainer decision on #1050, nothing retroactive and no compatibility with rows written before the change
+app/services/whatsapp/groups/move.rb: Keep scheduled group replies bound to the scheduled number  # PR#1055 r1: the conversation only moves when the scheduled number is off or left the group, so that number cannot send (rule 7 of #1050); the reply goes out through a number the author can send through, checked at send time, and fails otherwise
+app/services/whatsapp/session/inbound/handlers/base.rb: Apply incoming revokes to messages filed before the switch  # PR#1055 r6: maintainer decision on #1050, nothing retroactive and no compatibility with messages filed in a real inbox before the change
+app/services/whatsapp/groups/send_as.rb: Honor the stored sending number for outstanding revokes  # PR#1055 r6: maintainer decision on #1050, no compatibility with jobs queued before the deploy
+app/services/whatsapp/providers/base_service.rb: Send the WhatsApp list action as a JSON object  # PR#1054 r1: pre-existing upstream encoding, unchanged by this PR and already delivering lists from bots
+app/services/automation_rules/interactive_list_service.rb: Fit the numbered fallback to the destination channel  # PR#1054 r1: same as a long send_message on those channels, not a new limit
+app/services/whatsapp/baileys_handlers/concerns/individual_contact_message_handler.rb: Settle live HD pairs in group conversations too  # PR#1058: groups out of scope, group path reworked in #1050/#1055; HD copy in a group keeps the main behaviour
+app/services/whatsapp/baileys_handlers/concerns/hd_copy_handler.rb: Verify the parent belongs to the same chat before replacing it  # PR#1058: the parent key is a random WhatsApp message id inside this inbox; no input the product receives points it at another chat
+app/services/whatsapp/baileys_handlers/concerns/hd_copy_handler.rb: Recognize merged child IDs after the Redis marker expires  # PR#1058 r2: marker lasts 30 days; a durable lookup would scan content_attributes on every update for an unfiled id, and past that the update fails like any unfiled message's
+app/services/whatsapp/baileys_handlers/concerns/hd_copy_handler.rb: Retry the unsettled copy without replaying the whole webhook  # PR#1058 r4: Locks::Busy replays the webhook for every chat-lock wait of this job already; the HD wait is bounded and only on out-of-order copies

@@ -11,6 +11,8 @@ import { useKeyboardEvents } from 'dashboard/composables/useKeyboardEvents';
 import ReplyToMessage from './ReplyToMessage.vue';
 import AttachmentPreview from 'dashboard/components/widgets/AttachmentsPreview.vue';
 import ReplyTopPanel from 'dashboard/components/widgets/WootWriter/ReplyTopPanel.vue';
+import GroupSendAsPicker from './GroupSendAsPicker.vue';
+import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import ReplyEmailHead from './ReplyEmailHead.vue';
 import ReplyBottomPanel from 'dashboard/components/widgets/WootWriter/ReplyBottomPanel.vue';
 import CopilotReplyBottomPanel from 'dashboard/components/widgets/WootWriter/CopilotReplyBottomPanel.vue';
@@ -64,7 +66,11 @@ import { useCopilotReply } from 'dashboard/composables/useCopilotReply';
 import { useMacroExecution } from 'dashboard/composables/useMacroExecution';
 import ConversationResolveAttributesModal from 'dashboard/components-next/ConversationWorkflow/ConversationResolveAttributesModal.vue';
 import { useKbd } from 'dashboard/composables/utils/useKbd';
-import { isFileTypeAllowedForChannel } from 'shared/helpers/FileHelper';
+import {
+  isAudioAttachment,
+  isFileTypeAllowedForChannel,
+} from 'shared/helpers/FileHelper';
+import getUuid from 'widget/helpers/uuid';
 import { isInboxAdminInGroup } from 'dashboard/helper/phoneHelper';
 import { isAIAssigneeType } from 'dashboard/helper/agentHelper';
 import { getLastMessage } from 'dashboard/helper/conversationHelper';
@@ -91,6 +97,7 @@ export default {
     ReplyEmailHead,
     ReplyToMessage,
     ReplyTopPanel,
+    GroupSendAsPicker,
     ContentTemplates,
     WhatsappTemplates,
     WootMessageEditor,
@@ -194,6 +201,11 @@ export default {
     return {
       message: '',
       inReplyTo: {},
+      // The member inbox a group reply goes out through, or null for the conversation's own number.
+      // Picked per conversation: GroupSendAsPicker is keyed on it and resets on mount.
+      sendAsInboxId: null,
+      // Whether GroupSendAsPicker has read the agent's numbers in the group.
+      sendAsResolved: false,
       isFocused: false,
       showEmojiPicker: false,
       attachedFiles: [],
@@ -278,7 +290,7 @@ export default {
       // until the server refused the message.
       if (!this.hasInboxCapability(CAPABILITIES.GROUPS)) return null;
 
-      return `${this.groupContactId}:${this.currentChat?.inbox_id}`;
+      return `${this.groupContactId}:${this.inboxId}`;
     },
     groupContactId() {
       return this.currentChat?.meta?.sender?.id || null;
@@ -299,7 +311,7 @@ export default {
       return (
         this.$store.getters['groupMembers/getGroupMembersMeta'](
           this.groupContactId,
-          this.currentChat?.inbox_id
+          this.inboxId
         ) || {}
       );
     },
@@ -322,15 +334,21 @@ export default {
         !this.isInboxAdminInCurrentGroup
       );
     },
-    // Read off the conversation, not off the contact: a group contact is
-    // account-scoped and the same group can be open in two inboxes of one account,
-    // where only one of them may have left. The server answers for this thread's own
-    // number.
-    isGroupLeft() {
+    // None of the agent's inboxes can send in the group: none it has access to is one the group
+    // is on in with its number still in it. Known once the picker has read the numbers.
+    isGroupWithoutNumber() {
       return (
-        this.isASessionWhatsAppChannel &&
         this.isGroupConversation &&
-        this.currentChat?.group_left === true
+        this.sendAsResolved &&
+        !this.sendAsInboxId &&
+        !this.isGroupDisabled
+      );
+    },
+    // The group is off in every inbox: its conversation stays, and nothing goes out of it
+    // until the group is turned on again (GroupAudience#group_disabled? on the server).
+    isGroupDisabled() {
+      return (
+        this.isGroupConversation && this.currentChat?.group_disabled === true
       );
     },
     isGroupsDisabled() {
@@ -418,18 +436,43 @@ export default {
         isAIAssigneeType(this.currentChat?.meta?.assignee_type)
       );
     },
+    // A WhatsApp group's conversation is kept in a hidden inbox with no number: it is composed for
+    // the number it is sent through (GroupSendAsPicker).
     inboxId() {
-      return this.currentChat.inbox_id;
+      return chatInboxId(this.currentChat);
     },
+    // Instagram and TikTok do not support sending text and attachments in the same message.
+    // For Instagram, combining them causes duplicate messages due to separate echo events per component.
+    // For TikTok, the API rejects messages that mix text and media.
+    // To handle both cases, text and attachments are always sent as separate messages. A WhatsApp
+    // group's thread is WhatsApp whichever number it leaves through, even before the agent's
+    // numbers in it are known.
+    sendsPartsSeparately() {
+      if (this.isPrivate) return false;
+      return (
+        this.isAWhatsAppChannel ||
+        this.isGroupConversation ||
+        this.isAnInstagramChannel ||
+        this.isATiktokChannel
+      );
+    },
+    // The inbox the reply leaves through decides how it is composed: in a WhatsApp group, the
+    // number picked, which may be the only one the agent has.
     inbox() {
-      return this.$store.getters['inboxes/getInbox'](this.inboxId);
+      const sendingInboxId = this.isGroupConversation
+        ? this.sendAsInboxId
+        : this.inboxId;
+      return this.$store.getters['inboxes/getInbox'](sendingInboxId);
     },
     messagePlaceHolder() {
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.GROUPS_DISABLED_RESTRICTED');
       }
-      if (this.isGroupLeft && !this.isOnPrivateNote) {
-        return this.$t('CONVERSATION.FOOTER.GROUP_LEFT_RESTRICTED');
+      if (this.isGroupDisabled && !this.isOnPrivateNote) {
+        return this.$t('CONVERSATION.FOOTER.GROUP_DISABLED_RESTRICTED');
+      }
+      if (this.isGroupWithoutNumber && !this.isOnPrivateNote) {
+        return this.$t('CONVERSATION.FOOTER.GROUP_NO_NUMBER_RESTRICTED');
       }
       if (this.isAnnouncementModeRestricted && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.ANNOUNCEMENT_MODE_RESTRICTED');
@@ -682,7 +725,10 @@ export default {
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
         return true;
       }
-      if (this.isGroupLeft && !this.isOnPrivateNote) {
+      if (this.isGroupDisabled && !this.isOnPrivateNote) {
+        return true;
+      }
+      if (this.isGroupWithoutNumber && !this.isOnPrivateNote) {
         return true;
       }
       if (this.isAnnouncementModeRestricted && !this.isOnPrivateNote) {
@@ -717,6 +763,8 @@ export default {
   watch: {
     currentChat(conversation, oldConversation) {
       if (oldConversation && oldConversation.id !== conversation.id) {
+        this.sendAsInboxId = null;
+        this.sendAsResolved = false;
         // Only update email fields when switching to a completely different conversation (by ID)
         // This prevents overwriting user input (e.g., CC/BCC fields) when performing actions
         // like self-assign or other updates that do not actually change the conversation context
@@ -780,7 +828,7 @@ export default {
         if (target && !this.isGroupMembersLoaded) {
           this.$store.dispatch('groupMembers/fetch', {
             contactId: this.groupContactId,
-            inboxId: this.currentChat?.inbox_id,
+            inboxId: this.inboxId,
           });
         }
       },
@@ -1113,14 +1161,7 @@ export default {
       }
       if (!this.showMentions) {
         const copilotAcceptedMessage = this.getCopilotAcceptedMessage();
-        const isOnWhatsApp = this.isAWhatsAppChannel;
-        // Instagram and TikTok do not support sending text and attachments in the same message.
-        // For Instagram, combining them causes duplicate messages due to separate echo events per component.
-        // For TikTok, the API rejects messages that mix text and media.
-        // To handle both cases, text and attachments are always sent as separate messages.
-        const isOnInstagram = this.isAnInstagramChannel;
-        const isOnTiktok = this.isATiktokChannel;
-        if ((isOnWhatsApp || isOnInstagram || isOnTiktok) && !this.isPrivate) {
+        if (this.sendsPartsSeparately) {
           this.sendMessageAsMultipleMessages(
             this.message,
             copilotAcceptedMessage
@@ -1492,16 +1533,29 @@ export default {
 
       return payload;
     },
+    // The member inbox picked in a group (GroupSendAsPicker) goes on every public part of the
+    // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
+    setSendAsInPayload(payload) {
+      if (!this.sendAsInboxId || !this.isGroupConversation || payload.private) {
+        return payload;
+      }
+      return { ...payload, sendAsInboxId: this.sendAsInboxId };
+    },
     getMultipleMessagesPayload(message) {
       const multipleMessagePayload = [];
 
       const messageWithSignature = this.applySignatureToMessage(message);
+      const textGoesApart = this.isAnInstagramChannel || this.isATiktokChannel;
+      // WhatsApp has no caption on audio, so text typed next to one (and the signature)
+      // goes as its own message after the attachments instead of riding on the audio.
+      // A WhatsApp limit, so only WhatsApp inboxes: Channel::Whatsapp on any provider and
+      // Twilio's WhatsApp, which goes through Meta's official API too.
+      const audioTakesNoCaption =
+        this.isAWhatsAppChannel && isAudioAttachment(this.attachedFiles?.[0]);
 
       if (this.attachedFiles?.length) {
         let caption =
-          this.isAnInstagramChannel || this.isATiktokChannel
-            ? ''
-            : messageWithSignature;
+          textGoesApart || audioTakesNoCaption ? '' : messageWithSignature;
         this.attachedFiles.forEach(attachment => {
           const attachedFile = this.globalConfig.directUploadsEnabled
             ? attachment.blobSignedId
@@ -1515,7 +1569,9 @@ export default {
             isVoiceMessage: attachment.isVoiceMessage || false,
           };
 
-          attachmentPayload = this.setReplyToInPayload(attachmentPayload);
+          attachmentPayload = this.setSendAsInPayload(
+            this.setReplyToInPayload(attachmentPayload)
+          );
           multipleMessagePayload.push(attachmentPayload);
           // For WhatsApp, only the first attachment gets a caption
           if (!this.isAnInstagramChannel) caption = '';
@@ -1524,12 +1580,13 @@ export default {
 
       const hasNoAttachments = !this.attachedFiles?.length;
       // For Instagram and TikTok, text must always be sent as a separate message (no captions on attachments).
-      // For WhatsApp, we only need a text message if there are no attachments.
+      // For WhatsApp, we only need a text message if there are no attachments, or when the
+      // text could not ride on the first one because it is an audio. Only typed text earns
+      // that message: a signature with nothing typed would arrive as a message of its own.
       if (
-        ((this.isAnInstagramChannel || this.isATiktokChannel) &&
-          this.message) ||
-        (!(this.isAnInstagramChannel || this.isATiktokChannel) &&
-          hasNoAttachments)
+        (textGoesApart && this.message) ||
+        (!textGoesApart && hasNoAttachments) ||
+        (audioTakesNoCaption && (message || '').trim())
       ) {
         let messagePayload = {
           conversationId: this.currentChat.id,
@@ -1538,12 +1595,30 @@ export default {
           sender: this.sender,
         };
 
-        messagePayload = this.setReplyToInPayload(messagePayload);
+        messagePayload = this.setSendAsInPayload(
+          this.setReplyToInPayload(messagePayload)
+        );
 
         multipleMessagePayload.push(messagePayload);
       }
 
+      // The parts are posted at once, and the server sends an attachment a little after
+      // text. Tagging the parts of the reply lets it hold the text until the audio before
+      // it went out (Whatsapp::SplitReplyOrder).
+      if (audioTakesNoCaption && multipleMessagePayload.length > 1) {
+        return this.tagSplitReply(multipleMessagePayload);
+      }
       return multipleMessagePayload;
+    },
+    tagSplitReply(parts) {
+      const id = getUuid();
+      return parts.map((part, index) => ({
+        ...part,
+        contentAttributes: {
+          ...part.contentAttributes,
+          split_reply: { id, part: index, parts: parts.length },
+        },
+      }));
     },
     getMessagePayload(message) {
       // The signature belongs to the reply, so it goes before the appended thread: after it, the
@@ -1566,7 +1641,9 @@ export default {
           email_quote_appended: finalMessage !== signedMessage,
         };
       }
-      messagePayload = this.setReplyToInPayload(messagePayload);
+      messagePayload = this.setSendAsInPayload(
+        this.setReplyToInPayload(messagePayload)
+      );
 
       if (this.attachedFiles?.length) {
         messagePayload.files = [];
@@ -1735,6 +1812,16 @@ export default {
       @toggle-editor-size="toggleEditorSize"
       @toggle-copilot="copilot.toggleEditor"
       @execute-copilot-action="executeCopilotAction"
+    />
+    <GroupSendAsPicker
+      v-if="isGroupConversation && groupContactId"
+      v-show="!isOnPrivateNote"
+      :key="currentChat.id"
+      v-model="sendAsInboxId"
+      :contact-id="groupContactId"
+      :conversation-id="currentChat.id"
+      :audience-inbox-ids="currentChat.audience_inbox_ids || []"
+      @resolved="sendAsResolved = true"
     />
     <ArticleSearchPopover
       v-if="showArticleSearchPopover && connectedPortalSlug"
@@ -1912,7 +1999,9 @@ export default {
         :message="message"
         :portal-slug="connectedPortalSlug"
         :new-conversation-modal-active="newConversationModalActive"
-        :show-schedule-options="!isPrivate"
+        :show-schedule-options="
+          !isPrivate && (!isGroupConversation || !!sendAsInboxId)
+        "
         @select-whatsapp-template="openWhatsappTemplateModal"
         @select-content-template="openContentTemplateModal"
         @toggle-insert-article="toggleInsertArticle"
@@ -1945,6 +2034,7 @@ export default {
       :inbox-id="inbox.id"
       :initial-content="message"
       :initial-attachment="attachedFiles[0] || null"
+      :send-as-inbox-id="isGroupConversation ? sendAsInboxId : null"
       @scheduled-message-created="onScheduledMessageCreated"
     />
     <ConversationResolveAttributesModal

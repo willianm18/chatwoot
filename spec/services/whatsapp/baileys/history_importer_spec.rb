@@ -1,6 +1,8 @@
 require 'rails_helper'
 
 describe Whatsapp::Baileys::HistoryImporter do
+  include_context 'with groups kept by the inbox that sees them first'
+
   let!(:whatsapp_channel) do
     create(:channel_whatsapp,
            provider: 'baileys',
@@ -8,10 +10,13 @@ describe Whatsapp::Baileys::HistoryImporter do
            validate_provider_config: false,
            received_messages: false)
   end
-  let(:inbox) { whatsapp_channel.inbox }
   let(:phone) { '5511912345678' }
   let(:lid) { '12345678' }
   let(:jid) { "#{lid}@lid" }
+  let(:inbox) { whatsapp_channel.inbox }
+
+  # A group's messages are kept in the account's system inbox, not in the inbox that imported them.
+  def account_messages = Message.where(account_id: inbox.account_id)
 
   def raw_message(id, sent_at:, body: "message #{id}", from_me: false, message: nil)
     {
@@ -379,7 +384,7 @@ describe Whatsapp::Baileys::HistoryImporter do
         watermark: 3.days.ago
       )
 
-      sender = inbox.messages.find_by(source_id: 'GRP').sender
+      sender = account_messages.find_by(source_id: 'GRP').sender
       expect(sender.phone_number).to be_nil
       expect(sender.identifier).to eq("#{lid}@lid")
     end
@@ -401,10 +406,28 @@ describe Whatsapp::Baileys::HistoryImporter do
       }.with_indifferent_access
     end
 
+    # The dashboard opens a group's first thread holding the system row's database lock
+    # (ConversationBuilder#group_conversation). The import takes the same lock to find or open the
+    # thread, so the two cannot each open one.
+    { 'an archive' => 10.days.ago, 'a gap' => 1.hour.ago }.each do |kind, sent_at|
+      it "opens the thread of #{kind} under the system row's lock" do
+        locked = []
+        allow_any_instance_of(ContactInbox).to receive(:lock!).and_wrap_original do |original, *args| # rubocop:disable RSpec/AnyInstance
+          locked << original.receiver.id
+          original.call(*args)
+        end
+
+        import([group_message('GRP').merge(messageTimestamp: sent_at.to_i)], watermark: 3.days.ago)
+
+        contact = account_messages.find_by!(source_id: 'GRP').conversation.contact
+        expect(locked).to include(Whatsapp::Groups::SystemInbox.row_for(contact).id)
+      end
+    end
+
     it 'takes the subject the dump carries' do
       import([group_message('GRP')], watermark: 3.days.ago, group_name: 'Obra da casa')
 
-      expect(inbox.messages.find_by(source_id: 'GRP').conversation.contact.name).to eq('Obra da casa')
+      expect(account_messages.find_by(source_id: 'GRP').conversation.contact.name).to eq('Obra da casa')
     end
 
     # What a bridge too old to send the subjects produces, and what every import did before
@@ -412,7 +435,7 @@ describe Whatsapp::Baileys::HistoryImporter do
     it 'falls back to the jid when the dump names no group' do
       import([group_message('GRP')], watermark: 3.days.ago)
 
-      expect(inbox.messages.find_by(source_id: 'GRP').conversation.contact.name).to eq('120363000000000000')
+      expect(account_messages.find_by(source_id: 'GRP').conversation.contact.name).to eq('120363000000000000')
     end
 
     # The frames of one dump are separate jobs, and the groups already sitting under a jid
@@ -421,7 +444,7 @@ describe Whatsapp::Baileys::HistoryImporter do
       import([group_message('FIRST')], watermark: 3.days.ago)
       import([group_message('SECOND')], watermark: 3.days.ago, group_name: 'Obra da casa')
 
-      expect(inbox.messages.find_by(source_id: 'FIRST').conversation.contact.name).to eq('Obra da casa')
+      expect(account_messages.find_by(source_id: 'FIRST').conversation.contact.name).to eq('Obra da casa')
     end
 
     # And this is the shape that backlog actually arrives in: the group is numbered
@@ -431,7 +454,7 @@ describe Whatsapp::Baileys::HistoryImporter do
       import([group_message('ONLY')], watermark: 3.days.ago)
       import([group_message('ONLY')], watermark: 3.days.ago, group_name: 'Obra da casa')
 
-      expect(inbox.messages.find_by(source_id: 'ONLY').conversation.contact.name).to eq('Obra da casa')
+      expect(account_messages.find_by(source_id: 'ONLY').conversation.contact.name).to eq('Obra da casa')
     end
 
     # Markers are the ordinary content of a numbered group's slice, not an exception: 519 of
@@ -443,7 +466,7 @@ describe Whatsapp::Baileys::HistoryImporter do
 
       import([marker], watermark: 3.days.ago, group_name: 'Obra da casa')
 
-      expect(inbox.messages.find_by(source_id: 'REAL').conversation.contact.name).to eq('Obra da casa')
+      expect(account_messages.find_by(source_id: 'REAL').conversation.contact.name).to eq('Obra da casa')
     end
 
     # The subject was read when the frame was queued, and the frames carry no ordering: a
@@ -456,7 +479,7 @@ describe Whatsapp::Baileys::HistoryImporter do
 
       import([marker], watermark: 3.days.ago, group_name: 'Nome de ontem')
 
-      expect(inbox.messages.find_by(source_id: 'REAL').conversation.contact.name).to eq('Nome atual')
+      expect(account_messages.find_by(source_id: 'REAL').conversation.contact.name).to eq('Nome atual')
     end
 
     # The kill switch is about the subsystem and not about writing rows. A dump reaches a
@@ -469,8 +492,8 @@ describe Whatsapp::Baileys::HistoryImporter do
 
       import([group_message('SECOND')], watermark: 3.days.ago, group_name: 'Obra da casa')
 
-      expect(inbox.messages.find_by(source_id: 'FIRST').conversation.contact.name).to eq('120363000000000000')
-      expect(inbox.messages.pluck(:source_id)).to eq(%w[FIRST])
+      expect(account_messages.find_by(source_id: 'FIRST').conversation.contact.name).to eq('120363000000000000')
+      expect(account_messages.pluck(:source_id)).to eq(%w[FIRST])
     end
 
     # The same rule on the other path in: a frame that does have messages to file goes
@@ -481,7 +504,7 @@ describe Whatsapp::Baileys::HistoryImporter do
 
       import([group_message('NOVA')], watermark: 3.days.ago, group_name: 'Nome de ontem')
 
-      expect(inbox.messages.find_by(source_id: 'NOVA').conversation.contact.name).to eq('Nome atual')
+      expect(account_messages.find_by(source_id: 'NOVA').conversation.contact.name).to eq('Nome atual')
     end
   end
 
@@ -492,5 +515,63 @@ describe Whatsapp::Baileys::HistoryImporter do
     import([raw_message('REV', sent_at: 2.days.ago, message: revoke)], watermark: 3.days.ago)
 
     expect(inbox.messages).to be_empty
+  end
+
+  # A photo sent in HD reaches the dump as two messages, the standard copy and the HD copy
+  # pointing back at it. History stores no file for either, so the copy would be a second
+  # empty bubble for the one photo the phone shows.
+  describe 'a photo sent in HD' do
+    def hd_copy(id, parent_id, association: 'HD_IMAGE_DUAL_UPLOAD')
+      child = {
+        imageMessage: { mimetype: 'image/jpeg' },
+        messageContextInfo: { messageAssociation: { associationType: association, parentMessageKey: { id: parent_id, remoteJid: jid } } }
+      }
+      raw_message(id, sent_at: 1.day.ago, message: { associatedChildMessage: { message: child } })
+    end
+
+    let(:standard) { raw_message('SD', sent_at: 1.day.ago, message: { imageMessage: { mimetype: 'image/jpeg' } }) }
+
+    it 'files the standard copy and not the HD one when both are in the dump' do
+      import([standard, hd_copy('HD', 'SD')], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to eq(['SD'])
+    end
+
+    it 'leaves out an HD copy whose standard message is already stored' do
+      import([standard], watermark: 3.days.ago)
+      import([hd_copy('HD', 'SD')], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to eq(['SD'])
+    end
+
+    it 'files an HD copy whose standard message is in another batch under the standard id, once' do
+      import([hd_copy('HD', 'SD')], watermark: 3.days.ago)
+      import([standard], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to eq(['SD'])
+    end
+
+    it 'keeps the HD copy when the standard entry is a marker' do
+      marker = raw_message('SD', sent_at: 1.day.ago, message: { imageMessage: { mimetype: 'image/jpeg' } }).merge(messageStubType: 'CIPHERTEXT')
+      import([marker, hd_copy('HD', 'SD')], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to eq(['SD'])
+    end
+
+    # The live path files an HD copy whose standard one never came under the HD copy's own id.
+    it 'leaves out a pair whose HD copy the live path already stored on its own' do
+      conversation = create(:conversation, inbox: inbox, account: inbox.account)
+      create(:message, conversation: conversation, inbox: inbox, source_id: 'HD', content: 'stored live')
+
+      import([standard, hd_copy('HD', 'SD')], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to eq(['HD'])
+    end
+
+    it 'files every item of an album' do
+      import([standard, hd_copy('ITEM', 'SD', association: 'MEDIA_ALBUM')], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to contain_exactly('SD', 'ITEM')
+    end
   end
 end

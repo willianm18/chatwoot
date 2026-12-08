@@ -334,6 +334,34 @@ describe('ReplyBox', () => {
     expect(bottomPanel(wrapper).isOnPrivateNote).toBe(true);
   });
 
+  // An agent who sees a WhatsApp group only through another inbox does not have the
+  // conversation's own inbox in the store: the reply is composed for the number it leaves
+  // through, which splits attachments into one message each as WhatsApp needs.
+  it('composes a group reply for the inbox it is sent as', async () => {
+    const { wrapper } = mountWith({
+      inbox: {},
+      inboxes: { 1: {}, 2: { channel_type: 'Channel::Whatsapp' } },
+      chat: { group_type: 'group', inbox_id: 1 },
+    });
+    expect(wrapper.vm.isAWhatsAppChannel).toBe(false);
+
+    wrapper.vm.sendAsInboxId = 2;
+    await nextTick();
+
+    expect(wrapper.vm.inbox.id).toBe(2);
+    expect(wrapper.vm.isAWhatsAppChannel).toBe(true);
+  });
+
+  it('sends a group reply one part per message before the numbers it can leave through are known', () => {
+    const { wrapper } = mountWith({
+      inbox: {},
+      chat: { group_type: 'group', inbox_id: 1 },
+    });
+
+    expect(wrapper.vm.sendAsInboxId).toBeNull();
+    expect(wrapper.vm.sendsPartsSeparately).toBe(true);
+  });
+
   it('hides the template action when the inbox has no templates synced', () => {
     const { wrapper } = mountWith({
       inbox: { channel_type: 'Channel::Whatsapp' },
@@ -1297,6 +1325,225 @@ describe('ReplyBox', () => {
 
       expect(payload.contentAttributes).toBeUndefined();
       wrapper.unmount();
+    });
+  });
+
+  // WhatsApp has no caption on audio: the native connector refuses one, Cloud drops it and
+  // Baileys sends it where WhatsApp ignores it. So the typed text (and the signature) cannot
+  // ride on an audio, and a signature with nothing typed has nowhere to go.
+  describe('audio on WhatsApp', () => {
+    const NATIVE = { channel_type: 'Channel::Whatsapp', provider: 'native' };
+    const GROUP = { ...REPLIABLE, group_type: 'group' };
+    const sign = text => `${text}\n\n--\nAna`;
+    const voiceNote = {
+      resource: { file: { type: 'audio/ogg' } },
+      isVoiceMessage: true,
+    };
+    const audioFile = {
+      resource: { file: { type: 'audio/mpeg' } },
+      isVoiceMessage: false,
+    };
+    const image = {
+      resource: { file: { type: 'image/png' } },
+      isVoiceMessage: false,
+    };
+    const mountSigned = (chat = REPLIABLE) => {
+      const { wrapper } = mountWith({ inbox: NATIVE, chat });
+      wrapper.vm.applySignatureToMessage = sign;
+      return wrapper;
+    };
+
+    it.each([
+      ['a recorded voice note', voiceNote],
+      ['an uploaded audio file', audioFile],
+    ])('sends %s bare and the signed text after it', (_, file) => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [file];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Segue o áudio');
+
+      expect(parts).toHaveLength(2);
+      expect(parts[0].files).toHaveLength(1);
+      expect(parts[0].message).toBe('');
+      expect(parts[1].files).toBeUndefined();
+      expect(parts[1].message).toBe(sign('Segue o áudio'));
+    });
+
+    it('sends an audio alone when nothing was typed, with no signature-only message', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('');
+
+      expect(parts).toHaveLength(1);
+      expect(parts[0].message).toBe('');
+    });
+
+    it('keeps the signed text as the caption of an image', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [image];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Material');
+
+      expect(parts).toHaveLength(1);
+      expect(parts[0].message).toBe(sign('Material'));
+    });
+
+    // Instagram already sends text apart from every attachment; the audio rule must not
+    // add a second copy of it.
+    it('leaves Instagram with a single text part next to an audio', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::Instagram' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.message = 'Segue o áudio';
+      wrapper.vm.attachedFiles = [audioFile];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Segue o áudio');
+
+      expect(parts.map(part => part.message)).toEqual(['', 'Segue o áudio']);
+    });
+
+    it('treats blank lines as nothing typed', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('  \n ');
+
+      expect(parts).toHaveLength(1);
+    });
+
+    // Twilio's WhatsApp goes through Meta's official API, like Cloud: no caption on audio.
+    it('splits an audio reply on Twilio WhatsApp too', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::TwilioSms', medium: 'whatsapp' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.applySignatureToMessage = sign;
+      wrapper.vm.attachedFiles = [audioFile];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Segue o áudio');
+
+      expect(parts.map(part => part.message)).toEqual([
+        '',
+        sign('Segue o áudio'),
+      ]);
+      expect(parts[1].contentAttributes.split_reply.part).toBe(1);
+    });
+
+    // Twilio SMS is not WhatsApp: the reply goes whole, as before.
+    it('leaves a Twilio SMS audio reply whole', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::TwilioSms', medium: 'sms' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.applySignatureToMessage = sign;
+      wrapper.vm.attachedFiles = [audioFile];
+      wrapper.vm.message = 'Segue o áudio';
+      const send = vi.spyOn(wrapper.vm, 'sendMessage').mockResolvedValue();
+
+      wrapper.vm.onSendReply();
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0].message).toBe(sign('Segue o áudio'));
+      expect(send.mock.calls[0][0].files).toHaveLength(1);
+    });
+
+    // Every other channel sends the reply whole (getMessagePayload): audio, text and
+    // signature in one message, as before.
+    it('leaves a Telegram audio reply whole', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::Telegram' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.applySignatureToMessage = sign;
+      wrapper.vm.attachedFiles = [audioFile];
+      wrapper.vm.message = 'Segue o áudio';
+      const send = vi.spyOn(wrapper.vm, 'sendMessage').mockResolvedValue();
+
+      wrapper.vm.onSendReply();
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0].message).toBe(sign('Segue o áudio'));
+      expect(send.mock.calls[0][0].files).toHaveLength(1);
+    });
+
+    // The parts are posted at once; the server holds the text until the audio before it
+    // went out, and it can only tell the parts of this reply apart by the tag.
+    it('tags every part of the reply with its place in it', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [audioFile, voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Áudios');
+
+      const tags = parts.map(part => part.contentAttributes.split_reply);
+      expect(tags.map(({ part, parts: total }) => [part, total])).toEqual([
+        [0, 3],
+        [1, 3],
+        [2, 3],
+      ]);
+      expect(new Set(tags.map(tag => tag.id)).size).toBe(1);
+      expect(tags[0].id).toBeTruthy();
+    });
+
+    it('does not tag a reply that went whole', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [voiceNote];
+      expect(
+        wrapper.vm.getMultipleMessagesPayload('')[0].contentAttributes
+      ).toBeUndefined();
+
+      wrapper.vm.attachedFiles = [image];
+      expect(
+        wrapper.vm.getMultipleMessagesPayload('Material')[0].contentAttributes
+      ).toBeUndefined();
+    });
+
+    it('carries the quoted message and the picked group inbox on every part', () => {
+      const wrapper = mountSigned(GROUP);
+      wrapper.vm.sendAsInboxId = 9;
+      wrapper.vm.inReplyTo = { id: 42 };
+      wrapper.vm.attachedFiles = [audioFile, voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Áudios');
+
+      expect(parts.map(part => part.message)).toEqual(['', '', sign('Áudios')]);
+      parts.forEach(part => {
+        expect(part.sendAsInboxId).toBe(9);
+        expect(part.contentAttributes.in_reply_to).toBe(42);
+      });
+    });
+  });
+
+  // The member inbox picked in a group (GroupSendAsPicker) rides on the public reply only.
+  describe('group send as', () => {
+    const WHATSAPP = { channel_type: 'Channel::Whatsapp', provider: 'baileys' };
+    const GROUP = { ...REPLIABLE, group_type: 'group' };
+
+    // A WhatsApp reply goes out split (sendMessageAsMultipleMessages), each part on its own.
+    it('carries the picked inbox on every part of a public group reply', () => {
+      const { wrapper } = mountWith({ inbox: WHATSAPP, chat: GROUP });
+      wrapper.vm.sendAsInboxId = 9;
+      wrapper.vm.message = 'oi';
+
+      expect(wrapper.vm.getMessagePayload('oi').sendAsInboxId).toBe(9);
+      const parts = wrapper.vm.getMultipleMessagesPayload('oi');
+      expect(parts.length).toBeGreaterThan(0);
+      expect(parts.every(part => part.sendAsInboxId === 9)).toBe(true);
+    });
+
+    it('leaves it out of a private note and of a conversation that is not a group', async () => {
+      const { wrapper } = mountWith({ inbox: WHATSAPP, chat: GROUP });
+      wrapper.vm.sendAsInboxId = 9;
+      wrapper
+        .findComponent({ name: 'ReplyTopPanel' })
+        .vm.$emit('setReplyMode', REPLY_EDITOR_MODES.NOTE);
+      await wrapper.vm.$nextTick();
+      expect(wrapper.vm.getMessagePayload('oi').sendAsInboxId).toBeUndefined();
+
+      const direct = mountWith({ inbox: WHATSAPP, chat: REPLIABLE }).wrapper;
+      direct.vm.sendAsInboxId = 9;
+      expect(direct.vm.getMessagePayload('oi').sendAsInboxId).toBeUndefined();
     });
   });
 });

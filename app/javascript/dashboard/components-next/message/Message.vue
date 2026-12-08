@@ -13,6 +13,7 @@ import { LocalStorage } from 'shared/helpers/localStorage';
 import { ACCOUNT_EVENTS } from 'dashboard/helper/AnalyticsHelper/events';
 import { LOCAL_STORAGE_KEYS } from 'dashboard/constants/localStorage';
 import { getInboxIconByType } from 'dashboard/helper/inbox';
+import { groupPerspective } from 'dashboard/helper/groupPerspective';
 import {
   canDeleteMessages,
   getUserRole,
@@ -147,7 +148,12 @@ const props = defineProps({
   currentUserId: { type: Number, required: true }, // eslint-disable-line vue/no-unused-properties
   groupWithNext: { type: Boolean, default: false },
   groupWithPrevious: { type: Boolean, default: false },
-  inboxId: { type: Number, default: null }, // eslint-disable-line vue/no-unused-properties
+  inboxId: { type: Number, default: null },
+  // The other number of the account a group message went out through, sent from Chatwoot
+  // (Whatsapp::Groups::SendAs) or typed on that number's phone.
+  sentViaInboxId: { type: Number, default: null },
+  // The server names it: an agent's inbox list holds only their own inboxes.
+  sentViaInboxName: { type: String, default: null },
   inboxSupportsReplyTo: { type: Object, default: () => ({}) },
   inboxSupportsEdit: { type: Boolean, default: false },
   inReplyTo: { type: Object, default: null }, // eslint-disable-line vue/no-unused-properties
@@ -241,6 +247,29 @@ const isCaptainMessage = computed(() => {
   return senderType === SENDER_TYPES.CAPTAIN_ASSISTANT;
 });
 
+// In a group, what another of the account's numbers sent is read like a participant's message:
+// on the left, named by its inbox. Which number is "this one" is the number the agent sends as
+// (dashboard/helper/groupPerspective). Every outgoing group message names the number it went out
+// through, and with no number of the agent's in the group they all read as another's.
+const isOtherAccountNumber = computed(() => {
+  if (!props.isGroupConversation || props.private) return false;
+  if (props.messageType !== MESSAGE_TYPES.OUTGOING) return false;
+  return props.sentViaInboxId !== groupPerspective(props.conversationId);
+});
+
+const otherNumberLabel = computed(() => {
+  if (!isOtherAccountNumber.value) return '';
+  const viaInbox = inboxGetter.value(props.sentViaInboxId);
+  const viaName =
+    viaInbox?.name || (props.sentViaInboxId ? props.sentViaInboxName : null);
+  const senderType = props.sender?.type ?? props.senderType;
+  const agentName =
+    senderType?.toLowerCase() === SENDER_TYPES.USER.toLowerCase()
+      ? props.sender?.available_name || props.sender?.name
+      : '';
+  return [viaName, agentName].filter(Boolean).join(' · ');
+});
+
 /**
  * Computes the message variant based on props
  * @type {import('vue').ComputedRef<'user'|'agent'|'activity'|'private'|'bot'|'template'>}
@@ -262,6 +291,8 @@ const variant = computed(() => {
   if (props.status === MESSAGE_STATUS.FAILED) return MESSAGE_VARIANTS.ERROR;
   if (props.contentAttributes?.isUnsupported)
     return MESSAGE_VARIANTS.UNSUPPORTED;
+
+  if (isOtherAccountNumber.value) return MESSAGE_VARIANTS.USER;
 
   if (props.contentAttributes?.externalEcho) {
     return MESSAGE_VARIANTS.AGENT;
@@ -286,6 +317,7 @@ const variant = computed(() => {
 });
 
 const isBotOrAgentMessage = computed(() => {
+  if (isOtherAccountNumber.value) return false;
   if (props.messageType === MESSAGE_TYPES.ACTIVITY) {
     return false;
   }
@@ -500,6 +532,7 @@ const payloadForContextMenu = computed(() => {
     content_attributes: props.contentAttributes,
     content: displayedContent.value,
     conversation_id: props.conversationId,
+    sent_via_inbox_id: props.sentViaInboxId,
   };
 });
 
@@ -893,6 +926,13 @@ provideMessageContext({
             "
           />
         </button>
+        <span
+          v-if="otherNumberLabel && !groupWithPrevious"
+          class="text-xs font-medium mb-0.5 inline-block ltr:mr-8 rtl:ml-8 text-n-slate-11"
+          data-testid="message-other-number"
+        >
+          {{ otherNumberLabel }}
+        </span>
         <span
           v-if="showGroupSenderName"
           class="text-xs font-medium mb-0.5 inline-block ltr:mr-8 rtl:ml-8 cursor-pointer hover:underline dark:!text-[var(--dark-sender-color)]"

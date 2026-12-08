@@ -42,8 +42,22 @@ en:
       scheduled_message:
         delay_out_of_range: Delay must be between 1 minute and 999 days
         content_attachment_or_template_required: Scheduled message must have content, attachment, or template
+      interactive_list:
+        params_invalid: The interactive list action takes exactly one list
+        body_required: The interactive list needs a message text
+        body_too_long: The interactive list message can have at most 1024 characters
+        button_text_required: The interactive list needs a button text
+        button_text_too_long: The interactive list button text can have at most 20 characters
+        button_text_format: "The interactive list button text cannot have emoji or formatting such as *, _, ~ or `"
+        items_count: The interactive list needs between 1 and 10 options
+        items_invalid: Each interactive list option needs a title
+        item_title_required: Each interactive list option needs a title
+        item_title_too_long: An interactive list option title can have at most 24 characters
+        item_description_too_long: An interactive list option description can have at most 72 characters
+        item_titles_not_unique: The interactive list option titles must be different from each other
     scheduled_messages:
       cannot_delete_processed: Cannot delete a scheduled message that has already been sent or failed
+      cancel_not_allowed: Only its author, an administrator or someone with access to the inbox it goes out through can remove this scheduled message.
     conversations:
       already_assigned: "%{agent_name} is already handling this conversation."
       outside_working_hours: "This inbox is outside its business hours, so its conversations cannot be assigned right now."
@@ -56,6 +70,10 @@ en:
       messaging_window_closed: Meta's reply window for this contact has closed. It reopens when the contact sends a new message.
       messaging_window_closed_for_automation: Meta only accepts automated replies within 24 hours of the contact's last message. Take over the conversation to reply as an agent.
     whatsapp:
+      group_address_unknown: Not sent because this conversation does not record which WhatsApp group it belongs to.
+      group_provider_unsupported: Not sent because this inbox's WhatsApp connection does not send to groups.
+      send_as_not_allowed: This inbox can't send in this group. Pick an inbox whose number is in the group and that you have access to.
+      send_as_no_longer_allowed: Not sent because the inbox it was sent as can no longer reply in this group.
       group_announcement_only: Only administrators are allowed to send messages in this group
       group_description_cannot_be_removed: WhatsApp does not allow a group description to be removed once it is set. Replace the text instead.
     inboxes:
@@ -108,6 +126,9 @@ en:
       internal_chat_mention: You have been mentioned in %{name}
       internal_chat_new_message: New message from %{name}
   conversations:
+    groups:
+      moved_to_owner: "This group is now answered in the %{inbox_name} inbox, conversation #%{conversation_id}. This conversation was closed so the group has a single thread."
+      owner_changed: "This group is now answered in another inbox, where its next message opens a new conversation. This conversation was closed and keeps the history."
     activity:
       group_participants:
         add:
@@ -159,6 +180,7 @@ en:
       no_identifier: Contact does not have a group identifier
       no_supported_inbox: No inbox with group sync support found for this contact
       metadata_unavailable: Could not retrieve group metadata from the provider
+      not_shown_here: This group is not shown in this inbox, so it is not synced here.
   recurring_scheduled_messages:
     description:
       daily:

@@ -11,6 +11,7 @@ class RoomChannel < ApplicationCable::Channel
     ensure_stream
     update_subscription
     broadcast_presence
+    refresh_inboxes_of_legacy_dashboard
   end
 
   def update_presence
@@ -19,6 +20,16 @@ class RoomChannel < ApplicationCable::Channel
   end
 
   private
+
+  # A dashboard opened before `GET /inboxes/provider_connections` existed refetches its inbox list
+  # on each subscription instead, see Whatsapp::Session::LegacyDashboardRefresh.
+  def refresh_inboxes_of_legacy_dashboard
+    return unless @current_account.present? && @current_user.is_a?(User)
+    return if params[:provider_connections]
+
+    cache_keys = Whatsapp::Session::LegacyDashboardRefresh.cache_keys(@current_account, @current_user)
+    transmit({ event: 'account.cache_invalidated', data: { cache_keys: cache_keys, account_id: @current_account.id } }) if cache_keys
+  end
 
   def broadcast_presence
     return if @current_account.blank?

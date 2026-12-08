@@ -17,11 +17,15 @@ class Whatsapp::Session::Inbound::MessageWriter
   # `imported` marks a row the history import is writing rather than one that just
   # arrived. It changes two things and deliberately nothing else: the row is dated to when
   # it was sent, and WhatsApp is not told it was received.
-  def initialize(conversation:, inbound:, sender: nil, imported: false)
+  # `relay` is set for a group message, filed in the group's conversation in the account's system
+  # inbox (Whatsapp::Groups::Relay): it names the member inbox that delivered it and is read as the
+  # account sees it.
+  def initialize(conversation:, inbound:, sender: nil, imported: false, relay: nil)
     @conversation = conversation
     @inbound = inbound
     @sender = sender
     @imported = imported
+    @relay = relay
   end
 
   # The media an inbound message carries, whichever shape holds it, or nil. Says nothing
@@ -41,7 +45,14 @@ class Whatsapp::Session::Inbound::MessageWriter
   # message that will never be asked for again: every retry finds the stored source_id
   # and reports a duplicate. So the duplicate path comes back through here, and this
   # stands down when the bytes are already attached or the fetch has given up.
-  def self.fetch_media_for(message, inbound)
+  #
+  # `inbox` is the inbox delivering this copy. A media reference only means something to the
+  # session that issued it, and a group message is fetched through the inbox that delivered it
+  # first (Whatsapp::Groups::Admission.media_channel): another member's reference is left alone,
+  # and that inbox's own redelivery repairs the fetch.
+  def self.fetch_media_for(message, inbound, inbox: nil)
+    return unless Whatsapp::Groups::Admission.fetched_through?(message, inbox)
+
     media = media_in(inbound)
     # A media message with no reference has no bytes to collect yet, and asking for them
     # here would ask on behalf of every file that is gone for good as well. The failure
@@ -50,7 +61,7 @@ class Whatsapp::Session::Inbound::MessageWriter
     return if media.nil? || media.ref.blank?
     return if message.attachments.any? || Whatsapp::Session::Inbound::MessageAttributes.given_up?(message)
 
-    Whatsapp::Session::HistoryMedia.route(message, inbound, media)
+    Whatsapp::Session::HistoryMedia.route(message, inbound, media, inbox: inbox)
   end
 
   # Replaces the placeholder a message left behind with the message itself.
@@ -167,8 +178,10 @@ class Whatsapp::Session::Inbound::MessageWriter
     recovered[Message::RECOVERED_BODY] = Digest::SHA256.hexdigest(recovered_body.to_s)
     recovered[RECOVERY_OWED] = { 'at' => Time.current.to_i, 'body' => recovered[Message::RECOVERED_BODY] }
 
+    # The recovering delivery's reference is the one queued next: a relay stamps its inbox in
+    # `recovered`, the row's own inbox takes back another member's mark (Admission.media_channel).
     message.content_attributes = message.content_attributes.merge(recovered.compact)
-                                        .except('is_unsupported', 'unsupported_reason')
+                                        .except('is_unsupported', 'unsupported_reason', *(@relay ? [] : [Whatsapp::Groups::Admission::DELIVERED_BY]))
   end
 
   # The union of what the placeholder was told and what the message itself carries. The
@@ -215,7 +228,8 @@ class Whatsapp::Session::Inbound::MessageWriter
 
   def inbox = conversation.inbox
   def content = inbound.content
-  def incoming? = inbound.incoming?
+
+  def incoming? = attributes.incoming?
 
   # The kind of content, as the string the contract names it by. Never as a class: a
   # class captured before a reload no longer matches the payload's own, and every branch
@@ -233,7 +247,8 @@ class Whatsapp::Session::Inbound::MessageWriter
       # at the default `sent` would show the agent a message stuck on one tick that no
       # receipt is ever going to move.
       status: incoming? ? :sent : :delivered,
-      content_attributes: content_attributes
+      # sent_via_inbox_id: the account's number that wrote a group message (Whatsapp::Groups::Relay).
+      content_attributes: content_attributes, sent_via_inbox_id: self.attributes.sent_via_inbox_id, provider_ingested: true
     }
     # Dated to when it was sent, not to when it was filed. The thread renders in
     # `created_at` order, so an import written at today's timestamp would stack a year of
@@ -255,11 +270,10 @@ class Whatsapp::Session::Inbound::MessageWriter
 
   # Built here and read by the recovery too, so a placeholder that later receives its
   # message settles under the same attributes the writing path would have given it.
-  def attributes
-    @attributes ||= Whatsapp::Session::Inbound::MessageAttributes.new(inbound: inbound, imported: imported)
-  end
+  def attributes = @attributes ||= Whatsapp::Session::Inbound::MessageAttributes.new(inbound: inbound, imported: imported, relay: @relay, via: inbox)
 
   def content_attributes = attributes.to_h
+
   def unsupported? = attributes.unsupported?
 
   # The reasons a message may still arrive under the id its placeholder was published
@@ -318,7 +332,8 @@ class Whatsapp::Session::Inbound::MessageWriter
   # A rich card carries its header image, video or document in `media`, which is the
   # same downloadable reference a plain media message has: without this the card is
   # stored with its text and no attachment.
-  def enqueue_media_fetch(message) = self.class.fetch_media_for(message, inbound)
+  # Through the inbox that delivered this copy: a relay's, or the thread's own.
+  def enqueue_media_fetch(message) = self.class.fetch_media_for(message, inbound, inbox: attributes.source_inbox)
 
   # One message per shared contact, each with a native contact attachment, so the
   # dashboard renders them in the contact bubble instead of as plain text.
@@ -343,11 +358,13 @@ class Whatsapp::Session::Inbound::MessageWriter
     # Never for an import. These are messages the contact sent long ago, or while nobody
     # was watching, and reading them is an agent's act: acknowledging on their behalf puts
     # the second tick on the contact's screen for a message no human has opened, and with
-    # `mark_as_read` on it empties the unread badge of the whole chat on the phone.
+    # `mark_as_read` on it empties the unread badge of the whole chat on the phone. A group
+    # message is acknowledged by the number that delivered it: the system inbox it is kept in
+    # has none.
     return messages if imported
     return messages unless incoming? && messages.present?
 
-    inbox.channel.received_messages(messages, conversation)
+    (@relay ? @relay.delivered_by.channel : inbox.channel).received_messages(messages, conversation)
     messages
   rescue Whatsapp::Session::Errors::NotSupported
     # The backend cannot acknowledge, or has not shipped yet. Storing the message is what

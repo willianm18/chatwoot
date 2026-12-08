@@ -14,7 +14,12 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
 
     with_contact_lock(group_jid) do
       group_contact_inbox = find_or_create_group_contact_inbox_by_jid(group_jid)
-      conversation = find_or_create_group_conversation(group_contact_inbox)
+      conversation = group_event_conversation(group_contact_inbox, departing: departing_rows(action, participants, group_contact_inbox))
+      # This inbox's own number coming back counts whoever keeps the group (Whatsapp::Groups::AccountNumbers).
+      track_account_numbers_return(action, participants, group_contact_inbox)
+      # A hidden group files no participant: only whether the account's numbers are still in it.
+      return track_account_numbers_left(action, participants, group_contact_inbox) unless group_admission(group_contact_inbox).filed?
+
       group_contact = group_contact_inbox.contact
 
       contacts = participants.filter_map { |participant| find_or_create_participant_contact(participant) }
@@ -24,8 +29,34 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
       create_participant_activity(conversation, action, contacts, author)
       dispatch_group_synced_event(group_contact)
 
-      resolve_conversations_if_inbox_left(action, author, contacts, group_contact_inbox)
+      track_account_numbers_left(action, participants, group_contact_inbox)
     end
+  end
+
+  def track_account_numbers_return(action, participants, group_contact_inbox)
+    return unless action == 'add'
+
+    Whatsapp::Groups::AccountNumbers.mark_returned(account_number_rows(participants, group_contact_inbox), hearing_inbox: inbox)
+  end
+
+  # A number of the account left or was removed. That only stops its inbox counting for the group
+  # (ContactInbox#mark_group_left!): the group's conversation, kept in the system inbox, is left as
+  # it is, since another number may still answer it.
+  def track_account_numbers_left(action, participants, group_contact_inbox)
+    return unless action == 'remove'
+
+    Whatsapp::Groups::AccountNumbers.mark_left(account_number_rows(participants, group_contact_inbox))
+  end
+
+  # The rows of the account's numbers a removal takes out, which do not elect who writes its line
+  # (Whatsapp::Groups::Admission#reports_events?).
+  def departing_rows(action, participants, group_contact_inbox)
+    action == 'remove' ? account_number_rows(participants, group_contact_inbox) : []
+  end
+
+  def account_number_rows(participants, group_contact_inbox)
+    parties = participants.map { |participant| [extract_phone_from_participant(participant), extract_lid_from_participant(participant)] }
+    Whatsapp::Groups::AccountNumbers.rows_for_parties(group_contact_inbox.contact, parties, hearing_inbox: inbox)
   end
 
   def valid_participant_update?(group_jid, action, participants)
@@ -46,6 +77,8 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
   end
 
   def create_participant_activity(conversation, action, contacts, author_jid)
+    return if conversation.nil?
+
     locale = inbox.account.locale || I18n.default_locale
     action = resolve_effective_action(action, author_jid, contacts)
 
@@ -88,26 +121,5 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
       params[:last_contact_name] = names.last
       I18n.t("conversations.activity.group_participants.#{action}.multiple", **params)
     end
-  end
-
-  def resolve_conversations_if_inbox_left(action, author_jid, contacts, group_contact_inbox)
-    return unless action == 'remove'
-    return unless inbox_phone_in_participants?(contacts)
-
-    effective_action = resolve_effective_action(action, author_jid, contacts)
-    return unless effective_action.in?(%w[leave remove])
-
-    group_contact_inbox.mark_group_left!
-
-    group_contact_inbox.conversations.where(status: %i[open pending]).find_each do |conversation|
-      conversation.update!(status: :resolved)
-    end
-  end
-
-  def inbox_phone_in_participants?(contacts)
-    inbox_phone = inbox.channel.phone_number&.delete('+')
-    return false if inbox_phone.blank?
-
-    contacts.any? { |c| c.phone_number&.delete('+') == inbox_phone }
   end
 end

@@ -98,6 +98,7 @@ const ACTION_ICONS = {
   send_email_to_team: 'i-lucide-send',
   send_email_transcript: 'i-lucide-mail',
   send_message: 'i-lucide-message-square',
+  send_interactive_list: 'i-lucide-list',
   add_private_note: 'i-lucide-sticky-note',
   send_attachment: 'i-lucide-paperclip',
   send_webhook_event: 'i-lucide-webhook',
@@ -197,6 +198,7 @@ export const getConditionOptions = ({
   priorityOptions,
   messageTypeOptions,
   senderTypeOptions,
+  groupTypeOptions,
 }) => {
   if (isCustomAttributeCheckbox(customAttributes, type)) {
     return booleanFilterOptions;
@@ -221,7 +223,7 @@ export const getConditionOptions = ({
     sender_id: agents,
     sender_type: senderTypeOptions,
     priority: priorityOptions,
-    group_type: [
+    group_type: groupTypeOptions || [
       { id: 'individual', name: 'Individual' },
       { id: 'group', name: 'Group' },
     ],
@@ -454,7 +456,8 @@ export const showActionInput = (automationActionTypes, action) => {
   if (
     action === 'send_email_to_team' ||
     action === 'send_message' ||
-    action === 'create_scheduled_message'
+    action === 'create_scheduled_message' ||
+    action === 'send_interactive_list'
   )
     return false;
   const type = automationActionTypes.find(i => i.key === action)?.inputType;

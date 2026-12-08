@@ -6,6 +6,7 @@ import { useRouter, useRoute } from 'vue-router';
 import { useUISettings } from 'dashboard/composables/useUISettings';
 import { useInboxSignatures } from 'dashboard/composables/useInboxSignatures';
 import { useAlert } from 'dashboard/composables';
+import { createPendingMessage } from 'dashboard/helper/commons';
 import {
   CONTACT_FIELD_LABELS,
   requestErrorMessage,
@@ -252,6 +253,16 @@ const switchMode = mode => {
   groupFormRef.value?.resetForm();
 };
 
+const navigateToGroup = ({ conversationId }) => {
+  const url = frontendURL(
+    conversationUrl({
+      accountId: route.params.accountId,
+      id: conversationId,
+    })
+  );
+  router.push({ path: url });
+};
+
 const createGroup = async ({ inboxId, subject, participants }) => {
   try {
     const data = await store.dispatch('groupMembers/createGroup', {
@@ -259,7 +270,11 @@ const createGroup = async ({ inboxId, subject, participants }) => {
       subject,
       participants,
     });
-    pendingGroupNavigation.set(data.group_jid);
+    const existingId = pendingGroupNavigation.findOrWait(
+      data.group_jid,
+      store.getters.getAllConversations
+    );
+    if (existingId) navigateToGroup({ conversationId: existingId });
     groupFormRef.value?.resetForm();
     discardCompose();
     useAlert(t('GROUP.CREATE.SUCCESS_MESSAGE'));
@@ -273,21 +288,34 @@ const createGroup = async ({ inboxId, subject, participants }) => {
 // here with a non-empty list — see splitAttachmentsForChannel.
 // Chained rather than fired together, so the attachments arrive in the order they were
 // picked: WhatsApp orders by arrival, and a Promise.all reorders them for the contact.
-const sendFollowUpFiles = (conversationId, followUpFiles) =>
-  followUpFiles.reduce(
-    (previous, file) =>
-      previous.then(() =>
-        store.dispatch('createPendingMessageAndSend', {
-          conversationId,
+// A WhatsApp group's conversation is kept in the account's system inbox, so it comes back
+// under another inbox than the one picked: each file then names the picked inbox's number, as
+// the first one does on the server. Each send is awaited, and how many were refused is returned.
+const sendFollowUpFiles = async (conversation, followUpFiles, inboxId) => {
+  const sendAsInboxId = conversation.inbox_id !== inboxId ? inboxId : undefined;
+  let failed = 0;
+  // eslint-disable-next-line no-restricted-syntax
+  for (const file of followUpFiles) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      await store.dispatch(
+        'sendMessageWithData',
+        createPendingMessage({
+          conversationId: conversation.id,
           files: [
             directUploadsEnabled.value ? file.blobSignedId : file.resource.file,
           ],
           message: '',
           private: false,
+          sendAsInboxId,
         })
-      ),
-    Promise.resolve()
-  );
+      );
+    } catch {
+      failed += 1;
+    }
+  }
+  return failed;
+};
 
 const createConversation = async ({
   payload,
@@ -299,15 +327,24 @@ const createConversation = async ({
       params: payload,
       isFromWhatsApp,
     });
-    if (followUpFiles.length) await sendFollowUpFiles(data.id, followUpFiles);
+    const failed = followUpFiles.length
+      ? await sendFollowUpFiles(data, followUpFiles, payload.inboxId)
+      : 0;
     const action = {
       type: 'link',
       to: `/app/accounts/${data.account_id}/conversations/${data.id}`,
       message: t('COMPOSE_NEW_CONVERSATION.FORM.GO_TO_CONVERSATION'),
     };
+    // The conversation exists either way, so the form closes: sending it again would open
+    // nothing new and repeat the first message.
     discardCompose();
-    useAlert(t('COMPOSE_NEW_CONVERSATION.FORM.SUCCESS_MESSAGE'), action);
-    return true; // Return success
+    useAlert(
+      failed
+        ? t('COMPOSE_NEW_CONVERSATION.FORM.FOLLOW_UP_FAILED')
+        : t('COMPOSE_NEW_CONVERSATION.FORM.SUCCESS_MESSAGE'),
+      action
+    );
+    return true; // The conversation was created
   } catch (error) {
     useAlert(
       error instanceof ExceptionWithMessage
@@ -367,16 +404,6 @@ watch(
   },
   { immediate: true, deep: true }
 );
-
-const navigateToGroup = ({ conversationId }) => {
-  const url = frontendURL(
-    conversationUrl({
-      accountId: route.params.accountId,
-      id: conversationId,
-    })
-  );
-  router.push({ path: url });
-};
 
 onMounted(() => {
   resetContacts();

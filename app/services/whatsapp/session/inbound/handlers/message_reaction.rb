@@ -4,11 +4,28 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
     return :ignored unless actionable?
 
     inbound::Locks.with_chat_lock(inbox, chat_lock_ids) do
-      payload.removal? ? remove : add
+      payload.chat.group? ? group_reaction : apply
     end
   end
 
   private
+
+  def apply = payload.removal? ? remove : add
+
+  # Nothing is filed for a group no number keeps, and its reactions have nothing to land on.
+  def group_reaction
+    admission = group_admission
+    return :ignored unless admission&.filed?
+    # Made while the group was off, and delivered or replayed after it was turned on.
+    return :ignored unless admission.admits_history_at?(reacted_at)
+
+    relay(admission)
+  end
+
+  def reacted_at
+    millis = payload.timestamp.to_i
+    millis.positive? ? Time.zone.at(millis / 1000.0) : nil
+  end
 
   def actionable?
     return false if ignorable_chat?(payload.chat)
@@ -74,6 +91,54 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
     # nil when a newer reaction from the same sender is already on the bubble, which is
     # what an emoji swap looks like when its two halves arrive the wrong way round.
     written.nil? ? :ignored : :handled
+  end
+
+  # A reaction in a group, filed against the target in the group's conversation in the account's
+  # system inbox, whichever member delivered it. Reactions are kept one per reactor: a participant
+  # reacts as its contact, and each of the account's numbers reacts as itself, stored as sent
+  # through that number (`sent_via_inbox_id`), so two of the account's numbers reacting to the same
+  # message are two reactions.
+  def relay(admission)
+    outcome = admission.with_lock(sent_at: reacted_at) do
+      sender = group_result&.sender_contact unless payload.from_me
+      author = admission.account_author(sender, from_me: payload.from_me)
+      reactor = sender if author.nil?
+      store = group_reaction_store(admission, reactor, author)
+      payload.removal? ? relay_removal(group_reaction_scope(admission, reactor, author), store) : relay_addition(admission, store, author.present?)
+    end
+    outcome || :ignored
+  end
+
+  def group_reaction_scope(admission, reactor, author)
+    { inbox: admission.system_inbox, target_id: payload.target_id, sender: reactor, from_me: author.present?, sent_via: author }
+  end
+
+  def group_reaction_store(admission, reactor, author)
+    inbound::ReactionStore.new(inbox: admission.system_inbox, reaction: payload.with(from_me: author.present?), sender: reactor,
+                               delivered_by: inbox, sent_via: author)
+  end
+
+  # The group's half of `remove`, with the same reading of what is recorded: nothing at all is a
+  # removal that overtook its reaction, and waits for it.
+  def relay_removal(scope, store)
+    return :deferred unless inbound::ReactionStore.recorded?(**scope)
+
+    unless inbound::ReactionStore.active?(**scope)
+      store.note_removal
+      return :ignored
+    end
+
+    store.remove ? :handled : :ignored
+  end
+
+  def relay_addition(admission, store, from_account)
+    return :duplicate if admission.stored_message(payload.id)
+    return :handled if from_account && admission.reserved_message(payload.id)
+
+    target = admission.stored_message(payload.target_id)
+    return :deferred if target.nil?
+
+    store.write(target.conversation).nil? ? :ignored : :handled
   end
 
   # Who the reaction is filed under: the contact of a 1:1 chat, the author in a group.

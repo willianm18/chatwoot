@@ -1,6 +1,7 @@
 import * as MutationHelpers from 'shared/helpers/vuex/mutationHelpers';
 import * as types from '../mutation-types';
 import { INBOX_TYPES } from 'dashboard/helper/inbox';
+import { isSessionProvider } from 'dashboard/helper/whatsappSession';
 import InboxesAPI from '../../api/inboxes';
 import WebChannel from '../../api/channel/webChannel';
 import FBChannel from '../../api/channel/fbChannel';
@@ -15,6 +16,10 @@ import { channelActions, buildInboxData } from './inboxes/channelActions';
 
 export const state = {
   records: [],
+  // The account's hidden WhatsApp groups inbox, sent to administrators only. Kept apart from
+  // `records`, which every list, filter and picker reads: only reports and the inbox lookups
+  // below see it.
+  systemInbox: null,
   uiFlags: {
     isFetching: false,
     isFetchingItem: false,
@@ -26,9 +31,19 @@ export const state = {
   },
 };
 
+const systemInboxFor = ($state, inboxId) =>
+  $state.systemInbox?.id === Number(inboxId) ? $state.systemInbox : null;
+
 export const getters = {
   getInboxes($state) {
     return $state.records;
+  },
+  // With the hidden inbox WhatsApp group conversations are kept in: reports count them under it, and
+  // an automation's inbox condition can name it.
+  getInboxesWithSystem($state) {
+    return $state.systemInbox
+      ? [...$state.records, $state.systemInbox]
+      : $state.records;
   },
   getAllInboxes($state) {
     return camelcaseKeys($state.records, { deep: true });
@@ -87,13 +102,15 @@ export const getters = {
     const [inbox] = $state.records.filter(
       record => record.id === Number(inboxId)
     );
-    return inbox || {};
+    return inbox || systemInboxFor($state, inboxId) || {};
   },
   getInboxById: $state => inboxId => {
     const [inbox] = $state.records.filter(
       record => record.id === Number(inboxId)
     );
-    return camelcaseKeys(inbox || {}, { deep: true });
+    return camelcaseKeys(inbox || systemInboxFor($state, inboxId) || {}, {
+      deep: true,
+    });
   },
   getUIFlags($state) {
     return $state.uiFlags;
@@ -181,12 +198,60 @@ export const actions = {
     // Keep the local cache fresh without bumping the cache key (no full refetch).
     await InboxesAPI.updateCachedProviderConnection(id, providerConnection);
   },
-  get: async ({ commit }) => {
+  // Run when the dashboard loads and when its cable reconnects: a connection change never
+  // moves the inbox cache key, so the cached list may still hold a state the cable event
+  // replaced while this dashboard was not listening.
+  // Only the inboxes whose connection differs are written: each write rewrites the whole
+  // cached inbox in IndexedDB, and on most loads nothing changed. Both sides come from
+  // Channel::Whatsapp#provider_connection_data, so the keys arrive in the same order.
+  refreshProviderConnections: async ({ dispatch, state: $state }) => {
+    const hasSessionInbox = $state.records.some(
+      inbox =>
+        inbox.channel_type === INBOX_TYPES.WHATSAPP &&
+        isSessionProvider(inbox.provider)
+    );
+    if (!hasSessionInbox) return;
+
+    try {
+      const response = await InboxesAPI.getProviderConnections();
+      const changed = response.data.payload.filter(
+        ({ id, provider_connection }) => {
+          const inbox = $state.records.find(record => record.id === id);
+          return (
+            JSON.stringify(inbox?.provider_connection) !==
+            JSON.stringify(provider_connection)
+          );
+        }
+      );
+      await Promise.all(
+        changed.map(({ id, provider_connection }) =>
+          dispatch('updateProviderConnection', {
+            id,
+            providerConnection: provider_connection,
+          })
+        )
+      );
+    } catch (error) {
+      // Ignore: the next load or reconnect asks again.
+    }
+  },
+  // Asked apart from the inbox list and never cached with it. A failure leaves reports without it
+  // until the next load.
+  getSystemInbox: async ({ commit }) => {
+    try {
+      const inbox = await InboxesAPI.getSystemInbox();
+      commit(types.default.SET_SYSTEM_INBOX, inbox);
+    } catch (error) {
+      // Ignore: the next load asks again.
+    }
+  },
+  get: async ({ commit, dispatch }) => {
     commit(types.default.SET_INBOXES_UI_FLAG, { isFetching: true });
     try {
       const response = await InboxesAPI.get(true);
       commit(types.default.SET_INBOXES_UI_FLAG, { isFetching: false });
       commit(types.default.SET_INBOXES, response.data.payload);
+      dispatch('getSystemInbox');
       return true;
     } catch (error) {
       commit(types.default.SET_INBOXES_UI_FLAG, { isFetching: false });
@@ -435,6 +500,9 @@ export const mutations = {
     $state.uiFlags = { ...$state.uiFlags, ...uiFlag };
   },
   [types.default.SET_INBOXES]: MutationHelpers.set,
+  [types.default.SET_SYSTEM_INBOX]($state, inbox) {
+    $state.systemInbox = inbox || null;
+  },
   [types.default.SET_INBOXES_ITEM]: MutationHelpers.setSingleRecord,
   [types.default.ADD_INBOXES]: MutationHelpers.create,
   [types.default.EDIT_INBOXES]: MutationHelpers.update,

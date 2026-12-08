@@ -108,7 +108,13 @@ class Account < ApplicationRecord # rubocop:disable Metrics/ClassLength
   has_many :tiktok_channels, dependent: :destroy_async, class_name: '::Channel::Tiktok'
   has_one :shopify_custom_app, dependent: :destroy, class_name: 'Shopify::CustomApp'
   has_many :hooks, dependent: :destroy_async, class_name: 'Integrations::Hook'
-  has_many :inboxes, dependent: :destroy_async
+  # The account's real inboxes. The hidden inbox that keeps its WhatsApp group conversations
+  # (Whatsapp::Groups::SystemInbox) is left out, so no listing, lookup by id, plan limit or
+  # billing count reaches it; reports reach it through inboxes_with_system.
+  has_many :inboxes, -> { where(whatsapp_groups_system: false) }, dependent: :destroy_async, inverse_of: :account
+  has_one :whatsapp_groups_inbox, -> { where(whatsapp_groups_system: true) }, class_name: 'Inbox', dependent: :destroy_async,
+                                                                              inverse_of: :account
+  has_many :inboxes_with_system, class_name: 'Inbox', dependent: nil, inverse_of: :account
   has_many :internal_chat_categories, class_name: 'InternalChat::Category', dependent: :destroy_async
   has_many :internal_chat_channels, class_name: 'InternalChat::Channel', dependent: :destroy_async
   has_many :labels, dependent: :destroy_async
@@ -134,6 +140,8 @@ class Account < ApplicationRecord # rubocop:disable Metrics/ClassLength
 
   has_one_attached :contacts_export
   has_one_attached :brand_logo_email
+  include AccountScopedAttachment
+  validates_attachment_within_account :brand_logo_email
 
   enum :locale, LANGUAGES_CONFIG.map { |key, val| [val[:iso_639_1_code], key] }.to_h, prefix: true
   enum :status, { active: 0, suspended: 1 }

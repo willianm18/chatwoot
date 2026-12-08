@@ -19,10 +19,30 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceipt < Whatsapp::Session::
 
   private
 
+  # This session's messages, and the group messages this number sent (Whatsapp::Groups::SendAs),
+  # kept in the system inbox: their receipts come to the number that sent them, not to the inbox
+  # that holds them. A participant's group message is not looked up: a read on a phone says
+  # nothing about the group's conversation, whose read state is not synced (#1050).
+  def find_messages(source_ids)
+    return Message.none if source_ids.blank?
+
+    Message.where(inbox_id: inbox.id, source_id: source_ids)
+           .or(Message.where(account_id: inbox.account_id, sent_via_inbox_id: inbox.id, source_id: source_ids))
+           .order(:id)
+  end
+
   def apply(message)
     seen = mark_conversation_seen(message) if read_on_our_side?(message) && !own_receipt?(message)
+    # A message another number of the account sent is that number's to tick: here it is a
+    # message this phone received, and its reads are not the recipients'.
+    return seen.present? if sent_as_another_inbox?(message)
+
     changed = inbound::StatusTransition.apply(message, payload.type, error: payload.error)
     changed || seen.present?
+  end
+
+  def sent_as_another_inbox?(message)
+    message.sent_via_inbox_id.present? && message.sent_via_inbox_id != inbox.id
   end
 
   # A read receipt for an *incoming* message is one of this account's own devices

@@ -233,9 +233,15 @@ Rails.application.routes.draw do
               resources :campaign_history, only: [:index] if ChatwootApp.enterprise?
               resources :messages, only: [:index, :create, :destroy, :update] do
                 post :auto_translate, on: :collection if ChatwootApp.enterprise?
+                # A reply sent as another member inbox of a group (Whatsapp::Groups::SendAs). Its own path so
+                # that a server without send-as answers 404 instead of sending it as the owner.
+                post :send_as, on: :collection, action: :create, defaults: { send_as_route: true }
                 member do
                   post :translate
                   post :retry
+                  # Retry and delete of a send-as reply, for the same reason as `send_as`.
+                  post :retry_send_as, action: :retry
+                  delete :send_as, action: :destroy, as: :destroy_send_as
                   patch :edit_content
                   post :fetch_media
                 end
@@ -383,6 +389,7 @@ Rails.application.routes.draw do
               resource :group_admin, only: [:update], controller: 'group_admin' do
                 post :leave, on: :member
               end
+              resources :group_inboxes, only: [:index]
               resources :labels, only: [:create, :index]
               resources :notes
               get :attachments, to: 'attachments#index'
@@ -445,12 +452,16 @@ Rails.application.routes.draw do
           resources :custom_filters, only: [:index, :show, :create, :update, :destroy]
           resource :branded_email_layout, only: [:show, :update]
           resources :inboxes, only: [:index, :show, :create, :update, :destroy] do
+            get :provider_connections, on: :collection, to: 'inboxes/provider_connections#index'
             get :assignable_agents, on: :member
             get :campaigns, on: :member
             get :agent_bot, on: :member
             get :message_templates, on: :member
             post :set_agent_bot, on: :member
             resources :agent_bot_observers, only: [:index, :create, :destroy], module: :inboxes
+            resources :whatsapp_groups, only: [:index, :update], module: :inboxes do
+              post :disable_everywhere, on: :member
+            end
             post :setup_channel_provider, on: :member
             post :request_pairing_code, on: :member
             post :import_whatsapp_session, on: :member
@@ -835,7 +846,7 @@ Rails.application.routes.draw do
   get 'hc/:slug/sitemap.xml', to: 'public/api/v1/portals#sitemap'
   get 'hc/:slug/:locale', to: 'public/api/v1/portals#show', as: :public_portal_locale
   get 'hc/:slug/:locale/search', to: 'public/api/v1/portals/search#index', as: :portal_search
-  get 'hc/:slug/:locale/articles', to: 'public/api/v1/portals/articles#index'
+  get 'hc/:slug/:locale/articles', to: 'public/api/v1/portals/articles#index', as: :public_portal_articles
   get 'hc/:slug/:locale/categories', to: 'public/api/v1/portals/categories#index'
   get 'hc/:slug/:locale/categories/:category_slug', to: 'public/api/v1/portals/categories#show', as: :public_portal_category
   get 'hc/:slug/:locale/categories/:category_slug/articles', to: 'public/api/v1/portals/articles#index'

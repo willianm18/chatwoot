@@ -77,6 +77,8 @@ class Messages::MessageBuilder
       attachment.file_type = attachment_file_type(uploaded_attachment)
       tag_voice_message(attachment)
       tag_video_note(attachment)
+      next if signed_blob_outside_account?(uploaded_attachment)
+
       transcode_attachment(attachment, file_like_source(uploaded_attachment)) if should_transcode?(attachment)
     end
   end
@@ -96,6 +98,16 @@ class Messages::MessageBuilder
     return @blobs_by_signed_id[signed_id] if @blobs_by_signed_id.key?(signed_id)
 
     @blobs_by_signed_id[signed_id] = ActiveStorage::Blob.find_signed(signed_id)
+  end
+
+  # Transcoding reads the blob and attaches the converted copy as a new upload, which would carry a
+  # blob from another account past Attachment#file_blob_within_account. Left untouched, the signed
+  # ID stays the attachable and that validation refuses the message.
+  def signed_blob_outside_account?(uploaded_attachment)
+    return false unless uploaded_attachment.is_a?(String)
+
+    blob = blob_for(uploaded_attachment)
+    blob.present? && !AccountBlobFinder.new(@account).accessible?(blob)
   end
 
   # The name the caller used when they picked the file, whichever of the three shapes they sent.
@@ -163,7 +175,9 @@ class Messages::MessageBuilder
     # somebody recorded, and nothing here will send it.
     return true if @message_type == 'incoming' || @params[:source_id].present?
 
-    channel = @conversation.inbox.channel
+    # A WhatsApp group's conversation is kept in the system inbox, an API channel that sends
+    # nothing: the number the message names is what sends it.
+    channel = Whatsapp::Groups::SendAs.group_thread?(@conversation) ? send_as_channel : @conversation.inbox.channel
     return true if channel.is_a?(Channel::Api)
 
     channel.is_a?(Channel::Whatsapp) && channel.provider == 'native'
@@ -321,9 +335,9 @@ class Messages::MessageBuilder
   end
 
   def message_type
-    if @conversation.inbox.channel_type != 'Channel::Api' && @message_type == 'incoming'
-      raise StandardError, 'Incoming messages are only allowed in Api inboxes'
-    end
+    raise StandardError, 'Message type is not supported' unless Message.message_types.key?(@message_type)
+
+    raise StandardError, 'Incoming messages are only allowed in Api inboxes' if !@conversation.inbox.api? && @message_type == 'incoming'
 
     @message_type
   end
@@ -400,7 +414,20 @@ class Messages::MessageBuilder
       echo_id: @params[:echo_id],
       source_id: @params[:source_id]
     }.merge(external_created_at).merge(automation_rule_id).merge(campaign_id)
-      .deep_merge(template_params).merge(zapi_args).deep_merge(scheduled_message_metadata)
+      .deep_merge(template_params).merge(zapi_args).deep_merge(scheduled_message_metadata).merge(send_as)
+  end
+
+  # The number a message in a WhatsApp group goes out through, which every outgoing message there
+  # names: the one picked, else the sender's only one. Message#group_outbound_allowed checks it.
+  def send_as
+    @send_as ||= Whatsapp::Groups::SendAs.attributes_for(
+      user: @user, conversation: @conversation, inbox_id: @params[:send_as_inbox_id],
+      outgoing: %w[outgoing template].include?(@message_type) && !@private
+    )
+  end
+
+  def send_as_channel
+    @account.inboxes.find_by(id: send_as[:sent_via_inbox_id])&.channel if send_as[:sent_via_inbox_id]
   end
 
   def email_inbox?

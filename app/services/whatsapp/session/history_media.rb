@@ -59,8 +59,8 @@ module Whatsapp::Session::HistoryMedia
   # Whether the inbox's standing consent covers this imported message: the switch and the
   # window.
   def wanted?(message)
-    channel = message.inbox.channel
-    enabled?(channel.provider_config) && message.created_at >= cutoff(channel)
+    channel = consent_inbox(message)&.channel
+    channel.present? && enabled?(channel.provider_config) && message.created_at >= cutoff(channel)
   end
 
   # Called by the importer for every message it writes. Only what the setting and the
@@ -68,8 +68,17 @@ module Whatsapp::Session::HistoryMedia
   def track(message)
     return unless pending?(message) && wanted?(message)
 
-    Redis::Alfred.zadd(queue_key(message.inbox), message.created_at.to_f, message.id)
-    Whatsapp::Session::HistoryMediaJob.kick(message.inbox)
+    Redis::Alfred.zadd(queue_key(inbox = consent_inbox(message)), message.created_at.to_f, message.id)
+    Whatsapp::Session::HistoryMediaJob.kick(inbox)
+  end
+
+  # The inbox whose setting covers the message and whose drain fetches it: the one it is kept in.
+  # A group's message is kept in the system inbox, which has no number and no setting, so it is
+  # the real inbox its file is fetched through (the one that delivered it).
+  def consent_inbox(message)
+    return message.inbox unless Whatsapp::Groups::SystemInbox.system?(message.inbox)
+
+    Inbox.find_by(id: pending_inbox_id(message))
   end
 
   # Where a media fetch goes, on every path that queues one (MessageWriter.fetch_media_for:
@@ -79,12 +88,12 @@ module Whatsapp::Session::HistoryMedia
   # is delivered again: a job queued straight away would download it even after the
   # operator turned the option off or narrowed the window, which the drain checks before
   # every file. The reference it came with this time is kept for when it is asked for.
-  def route(message, inbound, media)
+  def route(message, inbound, media, inbox: nil)
     if message.content_attributes&.dig('imported').blank?
-      return Whatsapp::Session::MediaFetchJob.perform_later(message, media.to_h, inbound.chat&.to_h)
+      return Whatsapp::Session::MediaFetchJob.perform_later(message, media.to_h, inbound.chat&.to_h, inbox&.id)
     end
 
-    defer(message, inbound)
+    defer(message, inbound, inbox: inbox)
     track(message)
   end
 
@@ -99,7 +108,9 @@ module Whatsapp::Session::HistoryMedia
   # Under the lock it looks again, since a download may have landed or given up, or an
   # agent deleted the message, since the caller looked: marking any of them pending would
   # hide the file, ask for one that is gone, or put a deleted message's caption back.
-  def defer(message, inbound)
+  # The inbox the reference came from is kept with it: a group's message is kept in the system
+  # inbox, which has no number, so the drain asks the inbox that delivered the file.
+  def defer(message, inbound, inbox: nil)
     media = Whatsapp::Session::Inbound::MessageWriter.media_in(inbound)
     return if media&.ref.blank?
 
@@ -109,7 +120,7 @@ module Whatsapp::Session::HistoryMedia
 
         message.update!(content_attributes: message.content_attributes.merge(
           'is_unsupported' => (true unless readable_card?(message)), Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA => true,
-          'pending_media' => media.to_h, 'pending_chat' => inbound.chat&.to_h
+          'pending_media' => media.to_h, 'pending_chat' => inbound.chat&.to_h, 'pending_media_inbox' => inbox&.id
         ).compact)
       end
     end
@@ -156,7 +167,7 @@ module Whatsapp::Session::HistoryMedia
   # Newest first and within the caller's time budget: on a large inbox it stops at the
   # deadline and returns the id to resume from (that message included), nil once done.
   def requeue(inbox, from: nil, deadline: nil)
-    scope = inbox.messages.history_media_pending.where.missing(:attachments).where(created_at: cutoff(inbox.channel)..)
+    scope = Message.history_media_of(inbox).history_media_pending.where.missing(:attachments).where(created_at: cutoff(inbox.channel)..)
     scope = scope.where(id: ..from) if from
     scope.find_each(order: :desc) do |message|
       return message.id if deadline && Time.current >= deadline
@@ -175,13 +186,23 @@ module Whatsapp::Session::HistoryMedia
   # on. Anything else (a misconfigured inbox, storage that is down) is everybody's and
   # fails the caller's run, which keeps its place for the retry.
   def fetch(message)
-    Whatsapp::Session::MediaFetchJob.new.perform(message, message.content_attributes['pending_media'], chat_for(message))
+    Whatsapp::Session::MediaFetchJob.new.perform(message, message.content_attributes['pending_media'], chat_for(message),
+                                                 pending_inbox_id(message))
   rescue Whatsapp::Session::Errors::InvalidPayload => e
     ChatwootExceptionTracker.new(e, account: message.account).capture_exception
   end
 
+  # A descriptor written before the inbox was kept with it is resolved now, alongside the
+  # reference it pairs with, not when the job runs.
+  def pending_inbox_id(message)
+    message.content_attributes['pending_media_inbox'] || Whatsapp::Groups::Admission.media_channel(message)&.inbox&.id
+  end
+
   def enqueue(message)
-    Whatsapp::Session::MediaFetchJob.perform_later(message, message.content_attributes['pending_media'], chat_for(message))
+    # The inbox is read from the same descriptor as the reference, so a redelivery replacing
+    # both before the job runs cannot pair one with the other.
+    Whatsapp::Session::MediaFetchJob.perform_later(message, message.content_attributes['pending_media'], chat_for(message),
+                                                   pending_inbox_id(message))
   end
 
   # The chat the history event carried, which is where the provider files the message. A

@@ -276,7 +276,9 @@ const getSidebarSectionSort = useMapGetter(
 
 onMounted(() => {
   store.dispatch('labels/get');
-  store.dispatch('inboxes/get');
+  store
+    .dispatch('inboxes/get')
+    .then(() => store.dispatch('inboxes/refreshProviderConnections'));
   store.dispatch('notifications/unReadCount');
   store.dispatch('teams/get');
   store.dispatch('attributes/get');
@@ -971,6 +973,12 @@ const menuItems = computed(() => {
           label: t('SIDEBAR.AGENT_BOTS'),
           icon: 'i-lucide-bot',
           to: accountScopedRoute('agent_bots'),
+        },
+        {
+          name: 'Settings Copilot',
+          label: t('SIDEBAR.COPILOT'),
+          icon: 'i-woot-captain',
+          to: accountScopedRoute('copilot_settings_index'),
         },
         {
           name: 'Settings Macros',

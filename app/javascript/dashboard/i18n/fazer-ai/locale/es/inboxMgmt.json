@@ -288,6 +288,44 @@
       },
       "RESTRICT_ASSIGNMENT": "Solo asignar conversaciones dentro del horario de atención",
       "RESTRICT_ASSIGNMENT_HELP": "Fuera del horario indicado arriba, los agentes no pueden asignar conversaciones de esta bandeja, ni a sí mismos ni a otras personas, y la asignación automática no las reparte. Con la asignación V2, lo que llegó con la bandeja cerrada se reparte cuando abre. Los administradores pueden asignar en cualquier momento."
+    },
+    "TABS": {
+      "WHATSAPP_GROUPS": "Grupos"
+    },
+    "WHATSAPP_GROUPS": {
+      "TITLE": "Grupos de WhatsApp",
+      "DESCRIPTION": "Cada bandeja elige los grupos que muestra. Los mensajes de un grupo desactivado en todas las bandejas no se guardan.",
+      "AUTO_SHOW": {
+        "LABEL": "Mostrar grupos nuevos automáticamente",
+        "HELP": "Se aplica a los grupos que esta bandeja todavía no lista. Los que ya están en la lista no cambian.",
+        "ENABLED": "Los grupos nuevos aparecerán automáticamente en esta bandeja.",
+        "DISABLED": "Los grupos nuevos llegarán desactivados."
+      },
+      "LOADING": "Cargando grupos…",
+      "EMPTY": "Ningún grupo ha tenido actividad en este número todavía.",
+      "LOAD_ERROR": "No se pudieron cargar los grupos de esta bandeja.",
+      "SAVE_ERROR": "No se pudo guardar el cambio.",
+      "MEMBERS": "{count} participantes",
+      "LAST_ACTIVITY": "activo {time}",
+      "SHOW_LABEL": "Mostrar en Chatwoot",
+      "SHOW_ARIA": "Mostrar {groupName} en Chatwoot",
+      "SHOWN": "El grupo ahora aparece en esta bandeja.",
+      "HIDDEN": "El grupo ya no aparece en esta bandeja.",
+      "LEFT": "Este número salió del grupo",
+      "BLOCKED": "Grupo bloqueado, los mensajes no se guardan",
+      "LOAD_MORE": "Cargar más grupos",
+      "ALSO_IN": "también en {count} bandeja | también en {count} bandejas",
+      "ELSEWHERE": {
+        "TITLE": "{groupName} en otras bandejas",
+        "DESCRIPTION": "Activa o desactiva el grupo en cada bandeja. Es la misma conversación en todas.",
+        "NOT_VISIBLE": "{count} bandeja más a la que no tienes acceso | {count} bandejas más a las que no tienes acceso",
+        "DISABLE_ALL": "Desactivar en todas",
+        "DISABLED_ALL": "El grupo se desactivó en todas las bandejas.",
+        "CLOSE": "Cerrar",
+        "TOGGLE_ARIA": "Mostrar {groupName} en {inboxName}",
+        "SHOWN_IN": "El grupo ahora aparece en {inboxName}.",
+        "HIDDEN_IN": "El grupo ya no aparece en {inboxName}."
+      }
     }
   }
 }

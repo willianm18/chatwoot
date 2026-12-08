@@ -32,11 +32,13 @@ json.meta do
 end
 
 json.id conversation.display_id
-# Two distinct queries on purpose: the seed below is the pagination cursor and
+# Two distinct values on purpose: the seed below is the pagination cursor and
 # must be the newest renderable message, while `last_non_activity_message` is
 # the chat list preview and must skip activity messages. See the invariants
-# documented on both `Conversation` methods before touching either.
-seed_message = conversation.dashboard_seed_message
+# documented on both `Conversation` methods before touching either. A list
+# loads both for the whole page through Conversations::MessageSummaryLoader.
+message_summary = conversation.message_summary
+seed_message = message_summary.last_message
 json.messages seed_message ? [seed_message.push_event_data] : []
 
 json.account_id conversation.account_id
@@ -58,8 +60,8 @@ json.created_at conversation.created_at.to_i
 json.updated_at conversation.updated_at&.floor(6).to_f
 json.timestamp conversation.last_activity_at.to_i
 json.first_reply_created_at conversation.first_reply_created_at.to_i
-json.unread_count conversation.unread_incoming_messages.count
-last_non_activity_message = conversation.last_non_activity_message
+json.unread_count message_summary.unread_count
+last_non_activity_message = message_summary.last_non_activity_message
 if last_non_activity_message
   json.last_non_activity_message do
     json.merge! last_non_activity_message.push_event_data
@@ -82,12 +84,12 @@ else
 end
 json.last_activity_at conversation.last_activity_at.to_i
 json.group_type conversation.group_type
-# Whether THIS thread's number has left the WhatsApp group. The group contact is
-# account-scoped and can be in two inboxes of one account, so the answer belongs to the
-# conversation rather than to the contact every thread shares. Only groups carry it:
-# `contact_inbox` is preloaded for the list, but the question is meaningless anywhere
-# else and an always-false field on every conversation is noise.
-json.group_left conversation.contact_inbox&.group_left? if conversation.group_type_group?
+# Whether the group is off in every inbox (GroupAudience#group_disabled?): the composer gives way
+# to a notice.
+json.group_disabled conversation.group_disabled? if conversation.group_type_group?
+# The inboxes the group's conversation is seen through (GroupAudience), for the list filtered by inbox,
+# among those the requester sees (Conversations::AudienceNarrowing).
+json.audience_inbox_ids Conversations::AudienceNarrowing.ids_for(conversation, Current.user) if conversation.group_type_group?
 # When this number's session last answered that it has no WhatsApp account, which is what the
 # conversation warns about. Only WhatsApp inboxes carry it; nil once the number is known to exist.
 json.whatsapp_missing_checked_at conversation.contact_inbox&.whatsapp_missing_checked_at&.to_i if conversation.inbox.whatsapp?

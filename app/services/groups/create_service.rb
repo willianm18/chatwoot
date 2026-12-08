@@ -6,10 +6,36 @@ class Groups::CreateService
     group_jid = group_data&.dig(:id)
     raise Whatsapp::Session::Errors::ProviderUnavailable, 'Group JID missing from response' if group_jid.blank?
 
+    show_here(group_jid)
     { group_jid: group_jid }
   end
 
   private
+
+  # A group the agent created is on in the inbox it was created from, unlike one the number
+  # was added to, which stays off until an admin turns it on. Its conversation in the system inbox
+  # is opened here, since the agent asked for it and the dashboard waits for it to open the
+  # thread, while a group an admin shows waits for its next message.
+  def show_here(group_jid)
+    row = ::ContactInboxWithContactBuilder.new(
+      source_id: group_jid.split('@').first, inbox: inbox,
+      contact_attributes: { name: subject, identifier: group_jid, group_type: :group }
+    ).perform
+    Whatsapp::Groups::Enable.new(contact_inbox: row).perform
+    open_group_conversation(row.reload)
+  rescue Whatsapp::Groups::Enable::NotAMember
+    nil
+  end
+
+  # Under the group's lock, which a delivery handled at the same moment and turning the group off
+  # take too, so the thread is opened once and only while the group is still kept. A group too busy
+  # to wait on is left to its next message.
+  def open_group_conversation(row)
+    admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: row)
+    admission.with_lock { admission.group_conversation }
+  rescue Whatsapp::Session::Inbound::Locks::Busy
+    nil
+  end
 
   def channel
     inbox.channel

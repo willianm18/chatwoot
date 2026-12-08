@@ -15,7 +15,25 @@ module Whatsapp::BaileysHandlers::Concerns::GroupEventHelper
     ).perform
   end
 
+  # The thread a group event writes its activity line in, or nil. A group no number keeps has no
+  # thread, and every member reports the same event, so only one writes the line
+  # (Whatsapp::Groups::Admission#reports_events?).
+  def group_event_conversation(group_contact_inbox, departing: [])
+    admission = group_admission(group_contact_inbox)
+    admission.record_activity!
+    return unless admission.filed? && admission.reports_events?(departing: departing)
+
+    admission.group_conversation
+  end
+
+  def group_admission(group_contact_inbox)
+    @group_admissions ||= {}
+    @group_admissions[group_contact_inbox.id] ||= Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: group_contact_inbox)
+  end
+
   def create_group_activity(conversation, action, **params)
+    return if conversation.nil?
+
     locale = inbox.account.locale || I18n.default_locale
 
     content = I18n.with_locale(locale) { I18n.t("conversations.activity.groups_update.#{action}", **params) }

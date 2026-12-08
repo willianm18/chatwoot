@@ -1,4 +1,4 @@
-class SearchService
+class SearchService # rubocop:disable Metrics/ClassLength
   pattr_initialize [:current_user!, :current_account!, :params!, :search_type!]
 
   def account_user
@@ -31,9 +31,9 @@ class SearchService
   end
 
   def filter_conversations
-    conversations_query = current_account.conversations.where(inbox_id: accessable_inbox_ids)
-                                         .joins('INNER JOIN contacts ON conversations.contact_id = contacts.id')
-                                         .where("cast(conversations.display_id as text) ILIKE :search OR contacts.name ILIKE :search OR contacts.email
+    conversations_query = accessible_conversations
+                          .joins('INNER JOIN contacts ON conversations.contact_id = contacts.id')
+                          .where("cast(conversations.display_id as text) ILIKE :search OR contacts.name ILIKE :search OR contacts.email
                             ILIKE :search OR contacts.phone_number ILIKE :search OR contacts.identifier ILIKE :search
                             OR conversations.additional_attributes->>'mail_subject' ILIKE :search", search: "%#{search_query}%")
 
@@ -67,11 +67,26 @@ class SearchService
   end
 
   def advanced_search_with_fallback
-    advanced_search.load
+    visible_hits(advanced_search.load)
   rescue Faraday::Error, Searchkick::Error, OpenSearch::Transport::Transport::Error => e
     Rails.logger.warn("Elasticsearch unavailable, falling back to SQL search: #{e.message}")
     ChatwootExceptionTracker.new(e, user: current_user, account: current_account).capture_exception
     use_gin_search ? filter_messages_with_gin : filter_messages_with_like
+  end
+
+  # The index lists the inboxes a group's messages are seen through as of their last indexing,
+  # and a change of who sees the group reaches it later (Whatsapp::Groups::AudienceChange), or
+  # never when groups are switched off. So a hit outside the searcher's own inboxes is kept only
+  # while its conversation is seen through one of them now (GroupAudience).
+  def visible_hits(results)
+    return results if should_skip_inbox_filtering?
+
+    elsewhere = results.reject { |message| accessable_inbox_ids.include?(message.inbox_id) }
+    return results if elsewhere.empty?
+
+    visible = current_account.conversations.through_inboxes(accessable_inbox_ids)
+                             .where(id: elsewhere.map(&:conversation_id)).pluck(:id).to_set
+    results.select { |message| accessable_inbox_ids.include?(message.inbox_id) || visible.include?(message.conversation_id) }
   end
 
   def should_run_advanced_search?
@@ -116,9 +131,38 @@ class SearchService
   end
 
   def message_base_query
-    query = current_account.messages.where('created_at >= ?', search_window_start)
-    query = query.where(inbox_id: accessable_inbox_ids) unless should_skip_inbox_filtering?
+    query = current_account.messages.where('messages.created_at >= ?', search_window_start)
+    query = query.where(inbox_id: accessable_inbox_ids).or(group_messages(query)) unless should_skip_inbox_filtering?
+    query = query.where(conversation_id: accessible_conversations.select(:id)) if restricted_conversation_access?
     query
+  end
+
+  # A WhatsApp group's messages are kept in its conversation's inbox and seen through every inbox
+  # the group is on in (GroupAudience). None with groups switched off.
+  def group_messages(query, inbox_ids = accessable_inbox_ids)
+    return query.none unless GroupAudience.groups_enabled?
+
+    query.where(conversation_id: current_account.conversations.group_threads_on(inbox_ids).select(:id))
+  end
+
+  def accessible_conversations
+    @accessible_conversations ||= if permission_filter_required?
+                                    Conversations::PermissionFilterService.new(
+                                      current_account.conversations,
+                                      current_user,
+                                      current_account
+                                    ).perform
+                                  else
+                                    current_account.conversations
+                                  end
+  end
+
+  def permission_filter_required?
+    !should_skip_inbox_filtering?
+  end
+
+  def restricted_conversation_access?
+    false
   end
 
   def apply_message_filters(query)
@@ -151,7 +195,7 @@ class SearchService
     return query if inbox_id.zero?
     return query unless validate_inbox_access(inbox_id)
 
-    query.where(inbox_id: inbox_id)
+    query.where(inbox_id: inbox_id).or(group_messages(query, [inbox_id]))
   end
 
   def validate_inbox_access(inbox_id)
@@ -164,7 +208,11 @@ class SearchService
     account_user.administrator? || user_has_access_to_all_inboxes?
   end
 
+  # Not while the account keeps WhatsApp groups: the system inbox has no members, and a group that
+  # is off everywhere is seen by administrators only (GroupAudience).
   def user_has_access_to_all_inboxes?
+    return false if Whatsapp::Groups::SystemInbox.find(current_account)
+
     accessable_inbox_ids.sort == current_account.inboxes.pluck(:id).sort
   end
 

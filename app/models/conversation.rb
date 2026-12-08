@@ -77,7 +77,9 @@ class Conversation < ApplicationRecord
   include SortHandler
   include PushDataHelper
   include ConversationMuteHelpers
+  include GroupAudience
 
+  UNREAD_INCOMING_MESSAGES_LIMIT = 10
   CONVERSATION_UPDATED_ADDITIONAL_ATTRIBUTE_KEYS = %w[conversation_language auto_translate_disabled].freeze
   FILTERED_UNREAD_COUNT_ADDITIONAL_ATTRIBUTE_KEYS = %w[browser_language conversation_language mail_subject referer].freeze
   FILTERED_UNREAD_COUNT_UPDATE_KEYS = %w[
@@ -177,6 +179,9 @@ class Conversation < ApplicationRecord
   delegate :auto_resolve_after, to: :account
 
   def can_reply?
+    group_reply = Whatsapp::Groups::SendAs.reply_open(self)
+    return group_reply unless group_reply.nil?
+
     Conversations::MessageWindowService.new(self).can_reply?
   end
 
@@ -276,7 +281,14 @@ class Conversation < ApplicationRecord
   end
 
   def unread_incoming_messages
-    unread_messages.where(account_id: account_id).incoming.last(10)
+    unread_messages.where(account_id: account_id).incoming.last(UNREAD_INCOMING_MESSAGES_LIMIT)
+  end
+
+  # Conversation lists load this for the whole page through Conversations::MessageSummaryLoader
+  attr_writer :message_summary
+
+  def message_summary
+    @message_summary || Conversations::MessageSummary.new(self)
   end
 
   def cached_label_list_array
@@ -492,6 +504,8 @@ class Conversation < ApplicationRecord
       id: id,
       account_id: account_id,
       inbox_id: inbox_id,
+      # A WhatsApp group's conversation is counted under every inbox the group is on in.
+      inbox_ids: group_member_inbox_ids,
       assignee_id: assignee_id,
       team_id: team_id,
       cached_label_list: cached_label_list
