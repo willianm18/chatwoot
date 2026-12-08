@@ -71,7 +71,7 @@ describe ConversationFinder do
       it 'counts nothing when the agent cannot access the inbox' do
         result = described_class.new(user_1, { inbox_id: restricted_inbox.id }).perform_meta_only
 
-        expect(result[:count]).to eq(mine_count: 0, assigned_count: 0, unassigned_count: 0, all_count: 0)
+        expect(result[:count]).to eq(mine_count: 0, assigned_count: 0, unassigned_count: 0, all_count: 0, archived_count: 0)
       end
     end
 
