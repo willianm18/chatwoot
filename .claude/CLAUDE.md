@@ -219,6 +219,12 @@ fluxo da skill `sync-fork` não se aplicam como estão.
   `set_waiting_since_on_incoming_message`). Spec de regressão em
   `spec/services/message_templates/hook_execution_service_spec.rb`. Candidato a contribuição para a fazer.ai.
   Reverter = tirar a linha do `perform`.
+- `app/services/notification/push_notification_service.rb` — `body: notification.push_message_body` no
+  `push_message` (payload do **browser push**), que só levava `title`/`tag`/`url` — o FCM já mandava o corpo.
+  Faz a notificação do PWA do chat interno mostrar o texto da mensagem ("Fulano: ola"). O `public/sw.js` do
+  dashboard só lê `title`, então não muda nada lá. Spec em
+  `spec/services/notification/push_notification_service_spec.rb`. Candidato a contribuição para a fazer.ai.
+  Reverter = tirar a linha `body:`.
 - **Kanban nativo (Tarefas de equipe)** — quadros estilo Trello com cartões criados pelos usuários, atribuição
   aos próprios agentes, etiquetas por quadro, prazo, filtros e drag-and-drop. **Substitui** o paywall do Kanban
   Pro da fazer.ai (reusa ícone/rota `kanban_view`). Acesso por quadro: **somente membros** (o papel na conta

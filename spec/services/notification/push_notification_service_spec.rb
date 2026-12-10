@@ -73,6 +73,15 @@ describe Notification::PushNotificationService do
         end
       end
 
+      it 'carries the message preview as the push body' do
+        with_modified_env VAPID_PUBLIC_KEY: 'test' do
+          described_class.new(notification: internal_chat_notification).perform
+
+          expect(JSON.parse(pushed_payloads.first[:message])['body'])
+            .to eq("#{message.sender.name}: Hello, this is a test message")
+        end
+      end
+
       context 'when the channel is a direct message' do
         let(:channel) { create(:internal_chat_channel, :dm, account: account) }
 
