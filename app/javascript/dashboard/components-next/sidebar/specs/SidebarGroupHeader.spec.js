@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils';
+import { ref } from 'vue';
 import SidebarGroupHeader from '../SidebarGroupHeader.vue';
 
 vi.mock('vue-router', () => ({
@@ -7,8 +8,13 @@ vi.mock('vue-router', () => ({
   }),
 }));
 
+// A single reactive source backs both the badge dot and the count pill, as in
+// the fork's Internal Chat item where `badge` and `count` point at the same
+// getter (`internalChat/getUnreadCount`).
+const unreadCount = ref(0);
+
 vi.mock('dashboard/composables/store.js', () => ({
-  useMapGetter: () => ({ value: 0 }),
+  useMapGetter: () => unreadCount,
 }));
 
 const mountHeader = props =>
@@ -16,6 +22,10 @@ const mountHeader = props =>
     props: { label: 'Panel', ...props },
     global: { stubs: { Icon: true } },
   });
+
+beforeEach(() => {
+  unreadCount.value = 0;
+});
 
 describe('SidebarGroupHeader', () => {
   describe('external link (fork)', () => {
@@ -49,6 +59,30 @@ describe('SidebarGroupHeader', () => {
       await anchor.trigger('click');
 
       expect(wrapper.emitted('toggle')).toHaveLength(1);
+    });
+  });
+
+  // The fork lights a brand (wine) dot on the icon when the `badge` getter is
+  // positive. The Internal Chat item relies on this to flag unread messages.
+  describe('unread badge dot', () => {
+    const badgeProps = {
+      to: '/internal-chat',
+      icon: 'i-lucide-messages-square',
+      getterKeys: { badge: 'internalChat/getUnreadCount' },
+    };
+
+    it('renders the brand dot when there are unread messages', () => {
+      unreadCount.value = 3;
+      const wrapper = mountHeader(badgeProps);
+
+      expect(wrapper.find('.bg-n-brand').exists()).toBe(true);
+    });
+
+    it('does not render the brand dot when there are no unread messages', () => {
+      unreadCount.value = 0;
+      const wrapper = mountHeader(badgeProps);
+
+      expect(wrapper.find('.bg-n-brand').exists()).toBe(false);
     });
   });
 });
