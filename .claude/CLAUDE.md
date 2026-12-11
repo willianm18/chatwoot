@@ -198,6 +198,17 @@ fluxo da skill `sync-fork` não se aplicam como estão.
   i18n: chave `SIDEBAR.PANEL` no overlay `fazer-ai/locale/<locale>/settings.json`. Design em
   `docs/superpowers/specs/2026-11-07-sidebar-panel-link-design.md`.
   Reverter = tirar o item/props/getter/config e a chave i18n.
+- **Chat Interno em destaque na barra lateral** — o item "Chat Interno" foi movido pra **entre "Caixa de
+  Entrada" e "Conversas"** (antes ficava lá embaixo, depois do bloco "Conversas") e ganhou um **ponto vinho**
+  (`bg-n-brand`) no ícone quando há não lidas, pra a operação perceber mensagens internas sem tirar o olho do
+  atendimento. Edição mínima no upstream, **só** `components-next/sidebar/Sidebar.vue`: reordenar o item
+  `InternalChat` + adicionar `getterKeys.badge: 'internalChat/getUnreadCount'` (acende o ponto que o
+  `SidebarGroupHeader` já desenha em `bg-n-brand`; `getUnreadCount` retorna número, truthy = aceso). Sem backend,
+  sem i18n novo (rótulo `SIDEBAR.INTERNAL_CHAT` já existe). Teste em
+  `components-next/sidebar/specs/SidebarGroupHeader.spec.js` (ponto acende/apaga conforme o getter; de quebra o
+  mock do `useMapGetter` virou um `ref` fiel). Design em
+  `docs/superpowers/specs/2026-12-11-internal-chat-sidebar-prominence-design.md`.
+  Reverter = voltar o item `InternalChat` pra depois do grupo `Conversation` e tirar o `getterKeys.badge`.
 - **Horário de almoço por caixa** (`custom_lunch_break` jsonb em `inboxes`) — faixa única diária (igual todos os
   dias) dentro do horário comercial; durante ela a caixa é tratada como fechada e a `out_of_office_message`
   existente dispara. Edições mínimas no upstream:
