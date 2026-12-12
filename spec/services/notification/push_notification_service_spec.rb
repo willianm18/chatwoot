@@ -56,6 +56,11 @@ describe Notification::PushNotificationService do
 
     context 'when the notification comes from internal chat' do
       let(:channel) { create(:internal_chat_channel, account: account) }
+      let(:message) { create(:internal_chat_message, account: account, channel: channel, sender: create(:user, account: account)) }
+      let(:internal_chat_notification) do
+        create(:notification, user: user, account: account, primary_actor: channel, secondary_actor: message,
+                              notification_type: 'internal_chat_mention')
+      end
 
       it 'asks for high urgency so a dozing phone still gets it right away' do
         with_modified_env VAPID_PUBLIC_KEY: 'test' do
@@ -63,11 +68,6 @@ describe Notification::PushNotificationService do
 
           expect(pushed_payloads.first[:urgency]).to eq('high')
         end
-      end
-      let(:message) { create(:internal_chat_message, account: account, channel: channel, sender: create(:user, account: account)) }
-      let(:internal_chat_notification) do
-        create(:notification, user: user, account: account, primary_actor: channel, secondary_actor: message,
-                              notification_type: 'internal_chat_mention')
       end
 
       it 'points the push at the channel instead of raising on display_id' do
