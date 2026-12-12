@@ -62,6 +62,14 @@ describe Notification::PushNotificationService do
                               notification_type: 'internal_chat_mention')
       end
 
+      it 'asks for high urgency so a dozing phone still gets it right away' do
+        with_modified_env VAPID_PUBLIC_KEY: 'test' do
+          described_class.new(notification: internal_chat_notification).perform
+
+          expect(pushed_payloads.first[:urgency]).to eq('high')
+        end
+      end
+
       it 'points the push at the channel instead of raising on display_id' do
         with_modified_env VAPID_PUBLIC_KEY: 'test', FRONTEND_URL: 'https://app.example.com' do
           described_class.new(notification: internal_chat_notification).perform

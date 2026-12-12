@@ -71,6 +71,8 @@ class Notification::PushNotificationService
       endpoint: subscription.subscription_attributes['endpoint'],
       p256dh: subscription.subscription_attributes['p256dh'],
       auth: subscription.subscription_attributes['auth'],
+      # Without it the push goes out as 'normal', which Android holds back while the phone dozes.
+      urgency: 'high',
       vapid: {
         subject: push_url,
         public_key: VapidService.public_key,
