@@ -236,6 +236,9 @@ fluxo da skill `sync-fork` não se aplicam como estão.
   dashboard só lê `title`, então não muda nada lá. Spec em
   `spec/services/notification/push_notification_service_spec.rb`. Candidato a contribuição para a fazer.ai.
   Reverter = tirar a linha `body:`.
+  Também `urgency: 'high'` no mesmo payload (2026-12-12): sem ele o web-push manda `Urgency: normal` e o FCM
+  segura a entrega enquanto o Android está em Doze (celular parado de madrugada → notificação chega horas
+  depois ou "some"). Reverter = tirar a linha `urgency:`.
 - **Kanban nativo (Tarefas de equipe)** — quadros estilo Trello com cartões criados pelos usuários, atribuição
   aos próprios agentes, etiquetas por quadro, prazo, filtros e drag-and-drop. **Substitui** o paywall do Kanban
   Pro da fazer.ai (reusa ícone/rota `kanban_view`). Acesso por quadro: **somente membros** (o papel na conta
