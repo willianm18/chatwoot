@@ -525,6 +525,7 @@ describe ConversationFinder do
                                     received_messages: false).inbox
         end
       end
+
       around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 
       before do
