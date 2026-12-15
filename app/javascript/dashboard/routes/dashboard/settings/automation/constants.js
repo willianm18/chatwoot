@@ -16,10 +16,19 @@ export const CAPTAIN_CONDITION = {
   filterOperators: CAPTAIN_OPERATOR_TYPES,
 };
 
+// WhatsApp group or individual conversation, offered while groups are turned on (#1049).
+export const GROUP_TYPE_CONDITION = {
+  key: 'group_type',
+  name: 'GROUP_TYPE',
+  inputType: 'multi_select',
+  filterOperators: OPERATOR_TYPES_1,
+};
+
 export const AUTOMATIONS = {
   message_created: {
     conditions: [
       CAPTAIN_CONDITION,
+      GROUP_TYPE_CONDITION,
       {
         key: 'message_type',
         name: 'MESSAGE_TYPE',
@@ -149,6 +158,10 @@ export const AUTOMATIONS = {
         name: 'CREATE_SCHEDULED_MESSAGE',
       },
       {
+        key: 'send_interactive_list',
+        name: 'SEND_INTERACTIVE_LIST',
+      },
+      {
         key: 'send_email_transcript',
         name: 'SEND_EMAIL_TRANSCRIPT',
       },
@@ -185,6 +198,7 @@ export const AUTOMATIONS = {
   conversation_created: {
     conditions: [
       CAPTAIN_CONDITION,
+      GROUP_TYPE_CONDITION,
       {
         key: 'status',
         name: 'STATUS',
@@ -290,6 +304,10 @@ export const AUTOMATIONS = {
       {
         key: 'create_scheduled_message',
         name: 'CREATE_SCHEDULED_MESSAGE',
+      },
+      {
+        key: 'send_interactive_list',
+        name: 'SEND_INTERACTIVE_LIST',
       },
       {
         key: 'send_email_transcript',
@@ -324,6 +342,7 @@ export const AUTOMATIONS = {
   conversation_updated: {
     conditions: [
       CAPTAIN_CONDITION,
+      GROUP_TYPE_CONDITION,
       {
         key: 'status',
         name: 'STATUS',
@@ -443,6 +462,10 @@ export const AUTOMATIONS = {
         name: 'CREATE_SCHEDULED_MESSAGE',
       },
       {
+        key: 'send_interactive_list',
+        name: 'SEND_INTERACTIVE_LIST',
+      },
+      {
         key: 'send_email_transcript',
         name: 'SEND_EMAIL_TRANSCRIPT',
       },
@@ -475,6 +498,7 @@ export const AUTOMATIONS = {
   conversation_opened: {
     conditions: [
       CAPTAIN_CONDITION,
+      GROUP_TYPE_CONDITION,
       {
         key: 'browser_language',
         name: 'BROWSER_LANGUAGE',
@@ -588,6 +612,10 @@ export const AUTOMATIONS = {
         name: 'CREATE_SCHEDULED_MESSAGE',
       },
       {
+        key: 'send_interactive_list',
+        name: 'SEND_INTERACTIVE_LIST',
+      },
+      {
         key: 'send_email_transcript',
         name: 'SEND_EMAIL_TRANSCRIPT',
       },
@@ -616,6 +644,7 @@ export const AUTOMATIONS = {
   conversation_resolved: {
     conditions: [
       CAPTAIN_CONDITION,
+      GROUP_TYPE_CONDITION,
       {
         key: 'browser_language',
         name: 'BROWSER_LANGUAGE',
@@ -719,6 +748,10 @@ export const AUTOMATIONS = {
         name: 'CREATE_SCHEDULED_MESSAGE',
       },
       {
+        key: 'send_interactive_list',
+        name: 'SEND_INTERACTIVE_LIST',
+      },
+      {
         key: 'send_email_transcript',
         name: 'SEND_EMAIL_TRANSCRIPT',
       },
@@ -745,12 +778,22 @@ export const AUTOMATIONS = {
 // is exactly what a test did, and how the frontend suite went red. The pass now names both triggers
 // through `CUSTOM_ATTRIBUTE_EVENTS`, so the coupling is written down instead of being carried by a
 // reference. #667
+// The group type condition is offered on the five conversation and message events only (#1049), so
+// the triggers cloned from them leave it out.
+const withoutGroupType = conditions =>
+  conditions.filter(({ key }) => key !== GROUP_TYPE_CONDITION.key);
+
 AUTOMATIONS.message_edited = structuredClone(AUTOMATIONS.message_created);
+AUTOMATIONS.message_edited.conditions = withoutGroupType(
+  AUTOMATIONS.message_edited.conditions
+);
 
 // A monitor match is a conversation event. Additional conditions filter the
 // conversation at delivery time; the monitor itself supplies the trigger.
 AUTOMATIONS.monitor_matched = {
-  conditions: structuredClone(AUTOMATIONS.conversation_updated.conditions),
+  conditions: withoutGroupType(
+    structuredClone(AUTOMATIONS.conversation_updated.conditions)
+  ),
   actions: structuredClone(AUTOMATIONS.conversation_updated.actions),
 };
 
@@ -872,6 +915,11 @@ export const AUTOMATION_ACTION_TYPES = [
     inputType: 'scheduled_message',
   },
   {
+    key: 'send_interactive_list',
+    label: 'SEND_INTERACTIVE_LIST',
+    inputType: 'interactive_list',
+  },
+  {
     key: 'add_private_note',
     label: 'ADD_PRIVATE_NOTE',
     inputType: 'textarea',
@@ -892,6 +940,15 @@ export const AUTOMATION_ACTION_TYPES = [
     inputType: 'multi_select',
   },
 ];
+
+// WhatsApp's limits for an interactive list message, mirrored by AutomationRules::InteractiveListService.
+export const INTERACTIVE_LIST_LIMITS = {
+  MAX_ITEMS: 10,
+  MAX_TITLE_LENGTH: 24,
+  MAX_DESCRIPTION_LENGTH: 72,
+  MAX_BUTTON_TEXT_LENGTH: 20,
+  MAX_BODY_LENGTH: 1024,
+};
 
 // Default delay for scheduled messages (24 hours in minutes)
 export const DEFAULT_SCHEDULED_MESSAGE_DELAY_MINUTES = 24 * 60;

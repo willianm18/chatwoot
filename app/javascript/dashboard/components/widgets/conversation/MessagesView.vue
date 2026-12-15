@@ -39,8 +39,18 @@ import ConversationHistorySync from './ConversationHistorySync.vue';
 import { mapGetters } from 'vuex';
 
 // mixins
+import { chatInboxId } from 'dashboard/helper/groupPerspective';
+import {
+  reactionConversationId,
+  sendAsReplica,
+} from 'dashboard/helper/groupConsolidation';
+import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import inboxMixin, { INBOX_FEATURES } from 'shared/mixins/inboxMixin';
-import { CAPABILITIES } from 'dashboard/helper/whatsappSession';
+import {
+  CAPABILITIES,
+  hasCapability,
+  isSessionProvider,
+} from 'dashboard/helper/whatsappSession';
 
 // utils
 import { emitter } from 'shared/helpers/mitt';
@@ -242,10 +252,10 @@ export default {
       isMetaMessageSendingDisabled: 'globalConfig/isMetaMessageSendingDisabled',
     }),
     currentInbox() {
-      return this.$store.getters['inboxes/getInbox'](this.currentChat.inbox_id);
+      return this.$store.getters['inboxes/getInbox'](this.inboxId);
     },
     inboxId() {
-      return this.currentChat.inbox_id;
+      return chatInboxId(this.currentChat);
     },
     inbox() {
       return this.$store.getters['inboxes/getInbox'](this.inboxId);
@@ -350,7 +360,59 @@ export default {
     instagramRestrictionStatusUrl() {
       return META_RESTRICTION_STATUS_URL;
     },
+    // Why a WhatsApp group's conversation left in a real inbox is closed there
+    // (Whatsapp::Groups::ReplyNotice on the server). A phone-paired inbox has no
+    // 24-hour window, so it takes the place of the reply window's notice.
+    groupReplyReason() {
+      if (this.sendingReplica) {
+        return this.sendingReplica.group_reply_reason || null;
+      }
+      return this.currentChat?.group_reply_reason || null;
+    },
+    // The replica picked under "Send as" in a WhatsApp group's consolidated view (#1131), when it is
+    // not the opened one: what the view says about replying (the reply notice, the announcement-only
+    // and groups-disabled notices, the reactions offered) is that replica's, since the reply leaves
+    // through its number.
+    sendingReplica() {
+      if (
+        !isConsolidatedChat(this.$store.state.conversations, this.currentChat)
+      ) {
+        return null;
+      }
+      return sendAsReplica(
+        this.currentChat,
+        this.currentChat.consolidatedReplicas || []
+      );
+    },
+    sendingInboxId() {
+      return this.sendingReplica?.inbox_id || this.inboxId;
+    },
+    sendingInbox() {
+      if (!this.sendingReplica) return this.inbox;
+      return this.$store.getters['inboxes/getInbox'](this.sendingInboxId);
+    },
+    canReplyThroughSendingReplica() {
+      if (this.sendingReplica) return this.sendingReplica.reply_open === true;
+      return !!this.currentChat?.can_reply;
+    },
+    isSendingInboxSessionWhatsApp() {
+      return (
+        this.sendingInbox?.channel_type === INBOX_TYPES.WHATSAPP &&
+        isSessionProvider(this.sendingInbox?.provider || '')
+      );
+    },
     replyWindowBannerMessage() {
+      if (this.groupReplyReason) {
+        const messages = {
+          number_left: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.NUMBER_LEFT'),
+          unsupported: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.UNSUPPORTED'),
+          group_off: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.GROUP_OFF'),
+        };
+        return (
+          messages[this.groupReplyReason] ||
+          this.$t('CONVERSATION.GROUP_REPLY_NOTICE.ELSEWHERE')
+        );
+      }
       if (this.isAWhatsAppChannel) {
         return this.$t('CONVERSATION.TWILIO_WHATSAPP_CAN_REPLY');
       }
@@ -373,6 +435,7 @@ export default {
       return this.$t('CONVERSATION.CANNOT_REPLY');
     },
     replyWindowLink() {
+      if (this.groupReplyReason) return '';
       if (this.isAFacebookInbox || this.isAnInstagramChannel) {
         return REPLY_POLICY.FACEBOOK;
       }
@@ -388,6 +451,7 @@ export default {
       return '';
     },
     replyWindowLinkText() {
+      if (this.groupReplyReason) return '';
       if (
         this.isAWhatsAppChannel ||
         this.isAFacebookInbox ||
@@ -426,8 +490,9 @@ export default {
     inboxSupportsEdit() {
       return this.hasInboxCapability(CAPABILITIES.EDIT);
     },
+    // A reaction leaves through the replica picked under "Send as" (reactionConversationId).
     inboxSupportsReactions() {
-      return this.hasInboxCapability(CAPABILITIES.REACTIONS);
+      return hasCapability(this.sendingInbox, CAPABILITIES.REACTIONS);
     },
     currentContact() {
       const senderId = this.currentChat?.meta?.sender?.id;
@@ -450,7 +515,7 @@ export default {
       // until the server refused the message.
       if (!this.hasInboxCapability(CAPABILITIES.GROUPS)) return null;
 
-      return `${this.groupContactId}:${this.currentChat?.inbox_id}`;
+      return `${this.groupContactId}:${this.inboxId}`;
     },
     groupContactId() {
       return this.currentChat?.meta?.sender?.id || null;
@@ -468,14 +533,15 @@ export default {
       return (
         this.$store.getters['groupMembers/getGroupMembersMeta'](
           this.groupContactId,
-          this.currentChat?.inbox_id
+          this.sendingInboxId
         ) || {}
       );
     },
     isInboxAdminInCurrentGroup() {
       const meta = this.groupMembersMeta;
       if (meta.is_inbox_admin != null) return meta.is_inbox_admin;
-      const inboxPhone = meta.inbox_phone_number || this.inbox?.phone_number;
+      const inboxPhone =
+        meta.inbox_phone_number || this.sendingInbox?.phone_number;
       return isInboxAdminInGroup(inboxPhone, this.groupMembers);
     },
     isGroupMembersLoaded() {
@@ -484,31 +550,20 @@ export default {
     },
     isAnnouncementModeRestricted() {
       return (
-        this.isASessionWhatsAppChannel &&
+        this.isSendingInboxSessionWhatsApp &&
         this.isGroupConversation &&
         this.currentContact?.additional_attributes?.announce === true &&
         this.isGroupMembersLoaded &&
         !this.isInboxAdminInCurrentGroup
       );
     },
-    // Read off the conversation, not off the contact: a group contact is
-    // account-scoped and the same group can be open in two inboxes of one account,
-    // where only one of them may have left. The server answers for this thread's own
-    // number.
-    isGroupLeft() {
-      return (
-        this.isASessionWhatsAppChannel &&
-        this.isGroupConversation &&
-        this.currentChat?.group_left === true
-      );
-    },
     isGroupsDisabled() {
       // The server already strips the group capabilities when the kill switch is off, so
       // the absence of `groups` is what "disabled" means here — for every provider.
       return (
-        this.isASessionWhatsAppChannel &&
+        this.isSendingInboxSessionWhatsApp &&
         this.isGroupConversation &&
-        !this.hasInboxCapability(CAPABILITIES.GROUPS)
+        !hasCapability(this.sendingInbox, CAPABILITIES.GROUPS)
       );
     },
     isSuperAdmin() {
@@ -639,7 +694,7 @@ export default {
         if (target && !this.isGroupMembersLoaded) {
           this.$store.dispatch('groupMembers/fetch', {
             contactId: this.groupContactId,
-            inboxId: this.currentChat?.inbox_id,
+            inboxId: this.inboxId,
           });
         }
       },
@@ -848,7 +903,7 @@ export default {
 
       try {
         await this.$store.dispatch('toggleMessageReaction', {
-          conversationId: this.currentChat.id,
+          conversationId: this.reactionTargetConversationId(messageId),
           messageId,
           emoji,
           echoId: existing.echo_id,
@@ -864,7 +919,7 @@ export default {
 
       try {
         await this.$store.dispatch('toggleMessageReaction', {
-          conversationId: this.currentChat.id,
+          conversationId: this.reactionTargetConversationId(messageId),
           messageId,
           emoji,
           echoId: optimistic.echo_id,
@@ -880,8 +935,34 @@ export default {
         useAlert(this.$t('CONVERSATION.REACTIONS.FAILED'));
       }
     },
+    // In a WhatsApp group's consolidated view the row reacted to can be another replica's
+    // (reactionConversationId).
+    reactionTargetConversationId(messageId) {
+      const target = (this.currentChat?.messages || []).find(
+        message => message.id === messageId
+      );
+      return reactionConversationId(
+        this.currentChat,
+        target,
+        this.viewReplicas()
+      );
+    },
+    // The replicas of the consolidated view open on the current chat, none outside one.
+    viewReplicas() {
+      if (
+        !isConsolidatedChat(this.$store.state.conversations, this.currentChat)
+      ) {
+        return [];
+      }
+      return this.currentChat.consolidatedReplicas || [];
+    },
     findCurrentUserReaction(messageId, targetSourceId = null) {
       const messages = this.currentChat?.messages || [];
+      const replicas = this.viewReplicas();
+      const reactingReplica =
+        replicas.length > 1
+          ? this.reactionTargetConversationId(messageId)
+          : null;
       const matches = messages.filter(m => {
         if (!m.content_attributes?.is_reaction) return false;
         // Match both in_reply_to (set by Chatwoot-originated reactions) and
@@ -895,6 +976,11 @@ export default {
           targetSourceId &&
           m.content_attributes?.in_reply_to_external_id === targetSourceId;
         if (!matchesInReplyTo && !matchesExternalId) return false;
+        // In a consolidated group each replica's number has its own reaction: the one to toggle
+        // is the one of the replica the reaction goes through.
+        if (reactingReplica != null && m.conversation_id !== reactingReplica) {
+          return false;
+        }
         // REST jbuilder doesn't surface sender_type; only the nested
         // sender.type. ActionCable push_event_data has the top-level field.
         // Read both so REST-loaded agent reactions match instead of stacking
@@ -940,7 +1026,7 @@ export default {
         id: echoId,
         echo_id: echoId,
         content: emoji,
-        conversation_id: this.currentChat?.id,
+        conversation_id: this.reactionTargetConversationId(messageId),
         message_type: 1,
         content_type: 'text',
         content_attributes: {
@@ -968,12 +1054,22 @@ export default {
       const inReplyToMessageId = parentMessage.content_attributes?.in_reply_to;
       if (!inReplyToMessageId) return {};
 
-      return this.currentChat?.messages.find(message => {
-        if (message.id === inReplyToMessageId) {
-          return true;
-        }
-        return false;
-      });
+      const messages = this.currentChat?.messages || [];
+      // A reply written through another replica of a consolidated group quotes that replica's own
+      // row, which the timeline shows as another replica's row of the same WhatsApp message.
+      const externalId =
+        parentMessage.content_attributes?.in_reply_to_external_id;
+      const direct = messages.find(
+        message => message.id === inReplyToMessageId
+      );
+      if (direct || !externalId) return direct;
+      // Several rows share it for the cards of a multi-contact share: none is the one quoted.
+      const matches = messages.filter(
+        message =>
+          message.source_id === externalId &&
+          !message.content_attributes?.is_reaction
+      );
+      return matches.length === 1 ? matches[0] : undefined;
     },
     onOpenGroupsEnabledLink() {
       window.open(wootConstants.FAZER_AI_GUIDES_URL, '_blank');
@@ -1061,24 +1157,19 @@ export default {
         :banner-message="$t('CONVERSATION.ANONYMOUS_CALLER_CANNOT_REPLY')"
       />
       <Banner
-        v-else-if="!currentChat.can_reply"
+        v-else-if="!canReplyThroughSendingReplica"
         color-scheme="alert"
         class="mx-2 mt-2 overflow-hidden rounded-lg"
         :banner-message="replyWindowBannerMessage"
         :href-link="replyWindowLink"
         :href-link-text="replyWindowLinkText"
+        data-testid="reply-window-banner"
       />
       <Banner
         v-if="hasDuplicateInstagramInbox"
         color-scheme="alert"
         class="mx-2 mt-2 overflow-hidden rounded-lg"
         :banner-message="$t('CONVERSATION.OLD_INSTAGRAM_INBOX_REPLY_BANNER')"
-      />
-      <Banner
-        v-else-if="isGroupLeft"
-        color-scheme="alert"
-        class="mx-2 mt-2 overflow-hidden rounded-lg"
-        :banner-message="$t('CONVERSATION.GROUP_LEFT_BANNER')"
       />
       <Banner
         v-else-if="isAnnouncementModeRestricted"

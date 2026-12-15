@@ -1,4 +1,6 @@
 class ConversationFinder
+  include ConversationFinder::CustomArchive
+
   attr_reader :current_user, :current_account, :params
 
   DEFAULT_STATUS = 'open'.freeze
@@ -15,15 +17,14 @@ class ConversationFinder
 
   def initialize(current_user, params)
     @current_user = current_user
-    @current_account = current_user.account
-    @is_admin = current_account.account_users.find_by(user_id: current_user.id)&.administrator?
+    @current_account = Current.account
     @params = params
   end
 
   def perform
     set_up
 
-    mine_count, unassigned_count, all_count = set_count_for_all_conversations
+    mine_count, unassigned_count, all_count = count_outside_archive
     assigned_count = all_count - unassigned_count
     archived = archived_count
 
@@ -48,7 +49,7 @@ class ConversationFinder
   def perform_meta_only
     set_up
 
-    mine_count, unassigned_count, all_count, = set_count_for_all_conversations
+    mine_count, unassigned_count, all_count, = count_outside_archive
     assigned_count = all_count - unassigned_count
 
     {
@@ -81,7 +82,6 @@ class ConversationFinder
   private
 
   def set_up
-    set_inboxes
     set_team
     set_assignee_type
 
@@ -97,14 +97,6 @@ class ConversationFinder
     filter_by_status unless params[:q]
   end
 
-  def set_inboxes
-    @inbox_ids = if params[:inbox_id]
-                   @current_user.assigned_inboxes.where(id: params[:inbox_id])
-                 else
-                   @current_user.assigned_inboxes.pluck(:id)
-                 end
-  end
-
   def set_assignee_type
     @assignee_type = params[:assignee_type]
   end
@@ -118,7 +110,8 @@ class ConversationFinder
 
     return unless params[:inbox_id]
 
-    @conversations = @conversations.where(inbox_id: @inbox_ids)
+    inbox_ids = @current_user.assigned_inboxes.where(id: params[:inbox_id]).pluck(:id)
+    @conversations = @conversations.where(inbox_id: inbox_ids)
   end
 
   def find_all_conversations
@@ -169,22 +162,11 @@ class ConversationFinder
     return unless params[:q]
 
     allowed_message_types = [Message.message_types[:incoming], Message.message_types[:outgoing]]
-    @conversations = conversations.joins(:messages).where('messages.content ILIKE :search', search: "%#{params[:q]}%")
+    matches = Message.content_search_sql('ILIKE :search', account_id: current_account.id)
+    @conversations = conversations.joins(:messages).where(matches, search: "%#{params[:q]}%")
                                   .where(messages: { message_type: allowed_message_types }).includes(:messages)
-                                  .where('messages.content ILIKE :search', search: "%#{params[:q]}%")
+                                  .where(matches, search: "%#{params[:q]}%")
                                   .where(messages: { message_type: allowed_message_types })
-  end
-
-  def filter_archived?
-    ActiveModel::Type::Boolean.new.cast(params[:archived]) || false
-  end
-
-  def archived_count
-    @archived_count_scope.where(custom_archived: true).count
-  end
-
-  def filter_by_archived
-    @conversations = @conversations.where(custom_archived: filter_archived?)
   end
 
   def filter_by_status
@@ -213,18 +195,22 @@ class ConversationFinder
   end
 
   def set_count_for_all_conversations
-    non_archived = @conversations.where(custom_archived: false)
-    return legacy_count_for_all_conversations(non_archived) if non_archived.limit_value || non_archived.offset_value || non_archived.eager_loading?
+    return legacy_count_for_all_conversations if @conversations.limit_value || @conversations.offset_value || @conversations.eager_loading?
 
-    non_archived.unscope(:order).pick(
+    counts = @conversations.unscope(:order).pick(
       Arel.sql("COUNT(*) FILTER (WHERE assignee_id = #{current_user.id})"),
       Arel.sql('COUNT(*) FILTER (WHERE assignee_id IS NULL AND assignee_agent_bot_id IS NULL)'),
       Arel.sql('COUNT(*)')
-    ) || [0, 0, 0]
+    )
+    counts || [0, 0, 0]
   end
 
-  def legacy_count_for_all_conversations(non_archived)
-    [non_archived.assigned_to(current_user).count, non_archived.unassigned.count, non_archived.count]
+  def legacy_count_for_all_conversations
+    [
+      @conversations.assigned_to(current_user).count,
+      @conversations.unassigned.count,
+      @conversations.count
+    ]
   end
 
   def current_page
@@ -250,4 +236,5 @@ class ConversationFinder
     end
   end
 end
+ConversationFinder.prepend(ConversationFinder::GroupConsolidation)
 ConversationFinder.prepend_mod_with('ConversationFinder')

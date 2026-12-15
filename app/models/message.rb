@@ -18,8 +18,10 @@
 #  updated_at                :datetime         not null
 #  account_id                :integer          not null
 #  conversation_id           :integer          not null
+#  group_message_content_id  :bigint
 #  inbox_id                  :integer          not null
 #  sender_id                 :bigint
+#  sent_via_inbox_id         :bigint
 #  source_id                 :text
 #
 # Indexes
@@ -33,6 +35,7 @@
 #  index_messages_on_conversation_account_type_created  (conversation_id,account_id,message_type,created_at)
 #  index_messages_on_conversation_id                    (conversation_id)
 #  index_messages_on_created_at                         (created_at)
+#  index_messages_on_group_message_content_id           (group_message_content_id) WHERE (group_message_content_id IS NOT NULL)
 #  index_messages_on_inbox_id                           (inbox_id)
 #  index_messages_on_sender_and_created                 (sender_type,sender_id,created_at)
 #  index_messages_on_sender_type_and_sender_id          (sender_type,sender_id)
@@ -45,6 +48,7 @@ class Message < ApplicationRecord
   include MessageFilterHelpers
   include Liquidable
   include ScheduledMessageHandler
+  include MessageGroupContent
   NUMBER_OF_PERMITTED_ATTACHMENTS = 15
   BOT_SENDER_TYPES = %w[AgentBot Captain::Assistant].freeze
 
@@ -82,6 +86,13 @@ class Message < ApplicationRecord
   validates :content_type, presence: true
   validates :content, length: { maximum: 150_000 }
   validates :processed_message_content, length: { maximum: 150_000 }
+  validate :group_staging_send_refused, if: :group_staging_send?
+
+  # Set by the WhatsApp writers that store what a provider reported (an echo of a message sent from
+  # the phone, a history import, a reaction): the number that wrote it is a fact the provider gave,
+  # not a pick someone made, so the send rule does not apply to it. Never set from a request: a
+  # provider id sent through the API is held to the rule like any other message (#1064).
+  attr_accessor :provider_ingested
 
   # when you have a temperory id in your frontend and want it echoed back via action cable
   attr_accessor :echo_id
@@ -152,7 +163,23 @@ class Message < ApplicationRecord
   scope :today, -> { where("date_trunc('day', created_at) = ?", Date.current) }
   scope :not_forwarded, -> { where("(messages.content_attributes #>> '{}')::jsonb -> 'forwarded_message_id' IS NULL") }
   scope :voice_calls, -> { where(content_type: :voice_call) }
+  # Leaves out what another of the account's numbers wrote into a WhatsApp group replica
+  # (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR), which is not the customer.
+  scope :without_account_echoes, lambda {
+    where("(messages.content_attributes #>> '{}')::jsonb ->> ? IS NULL", Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR)
+  }
+  # Every message but those of the WhatsApp groups system inbox, which nobody sees since #1138
+  # (Whatsapp::Groups::SystemInbox): what Account#messages reads.
+  scope :outside_group_system_inbox, -> { where.not(inbox_id: Inbox.where(whatsapp_groups_system: true).select(:id)) }
   # Imported messages whose file has not come yet (Whatsapp::Session::HistoryMedia).
+  # The messages whose history files an inbox's drain fetches: those kept in it, and the group
+  # files it delivered into the system inbox (Whatsapp::Session::HistoryMedia.consent_inbox).
+  scope :history_media_of, lambda { |inbox|
+    delivered = "(messages.content_attributes #>> '{}')::jsonb ->> ?"
+    groups = where(account_id: inbox.account_id, inbox_id: Inbox.where(whatsapp_groups_system: true).select(:id))
+             .where("COALESCE(#{delivered}, #{delivered}) = ?", 'pending_media_inbox', Whatsapp::Groups::Admission::DELIVERED_BY, inbox.id.to_s)
+    where(inbox_id: inbox.id).or(groups)
+  }
   scope :history_media_pending, -> { where("(messages.content_attributes #>> '{}')::jsonb ->> 'history_media' = 'true'") }
   # Excludes reactions whose user-facing state is invisible (toggled off or
   # blank). Used when picking a "last meaningful message" for chat list
@@ -182,6 +209,7 @@ class Message < ApplicationRecord
   belongs_to :inbox
   belongs_to :conversation
   belongs_to :sender, polymorphic: true, optional: true
+  belongs_to :sent_via_inbox, class_name: 'Inbox', optional: true
 
   has_many :attachments, dependent: :destroy, autosave: true, before_add: :validate_attachments_limit
   has_one :csat_survey_response, dependent: :destroy_async
@@ -205,11 +233,17 @@ class Message < ApplicationRecord
       created_at: created_at.to_i,
       message_type: message_type_before_type_cast,
       conversation_id: conversation&.display_id,
-      conversation: conversation.present? ? conversation_push_event_data : nil
+      conversation: conversation.present? ? conversation_push_event_data : nil,
+      **sent_via_inbox_name_data
     )
     data[:echo_id] = echo_id if echo_id.present?
     data[:attachments] = attachments.map(&:push_event_data) if attachments.present?
     merge_sender_attributes(data)
+  end
+
+  # Named in the event because an agent's inbox list holds only their own inboxes.
+  def sent_via_inbox_name_data
+    sent_via_inbox_id.present? ? { sent_via_inbox_name: sent_via_inbox&.name } : {}
   end
 
   def public_chat_message?
@@ -219,7 +253,7 @@ class Message < ApplicationRecord
   def conversation_push_event_data
     {
       assignee_id: conversation.assignee_id,
-      unread_count: conversation.unread_incoming_messages.count,
+      unread_count: conversation.message_summary.unread_count,
       last_activity_at: conversation.last_activity_at.to_i,
       last_message_at: conversation.last_message_at&.to_f,
       contact_inbox: { source_id: conversation.contact_inbox.source_id }
@@ -289,6 +323,11 @@ class Message < ApplicationRecord
     return false if template? && %w[input_csat text].exclude?(content_type)
 
     true
+  end
+
+  # Use elapsed seconds so each configured day is 24 hours, including across daylight saving changes.
+  def csat_survey_expired?
+    input_csat? && Time.current >= created_at + inbox.csat_response_window_days.days.in_seconds
   end
 
   def forwarded?
@@ -664,6 +703,22 @@ class Message < ApplicationRecord
     # FIXME: Giving it few seconds for the attachment to be uploaded to the service
     # active storage attaches the file only after commit
     attachments.blank? ? ::SendReplyJob.perform_later(id) : ::SendReplyJob.set(wait: 2.seconds).perform_later(id)
+  end
+
+  # A group's conversation the upgrade still keeps in the system inbox (Whatsapp::Groups::SystemInbox)
+  # has no number and nobody sees it, so nothing is sent from it (#1138): only what a WhatsApp writer
+  # stores as the provider reported it (`provider_ingested`) lands there, until the group moves to its
+  # replicas. A conversation the group already moved out of says so instead (MessageGroupContent).
+  def group_staging_send?
+    return false unless new_record? && sent_by_account? && Whatsapp::Groups::SystemInbox.system?(conversation&.inbox)
+
+    !Whatsapp::Groups::Replicas.retired_thread?(conversation)
+  end
+
+  def sent_by_account? = (outgoing? || template?) && !private? && !provider_ingested
+
+  def group_staging_send_refused
+    errors.add(:base, I18n.t('errors.whatsapp.send_as_not_allowed'))
   end
 
   def reopen_conversation

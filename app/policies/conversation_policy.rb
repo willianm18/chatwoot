@@ -7,7 +7,10 @@ class ConversationPolicy < ApplicationPolicy
     administrator?
   end
 
+  # Never a conversation of the WhatsApp groups system inbox, which nobody sees (#1138).
   def show?
+    return false if Whatsapp::Groups::SystemInbox.system?(record.inbox)
+
     administrator? || agent_bot? || agent_can_view_conversation?
   end
 

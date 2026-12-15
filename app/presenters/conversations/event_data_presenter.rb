@@ -55,7 +55,8 @@ class Conversations::EventDataPresenter < SimpleDelegator
     message.merge(conversation: message[:conversation].except(:assignee_id))
   end
 
-  def push_data # rubocop:disable Metrics/MethodLength
+  # A flat payload: each key is one read, so its size is not branching to split up.
+  def push_data # rubocop:disable Metrics/MethodLength, Metrics/AbcSize
     {
       additional_attributes: additional_attributes,
       **push_reply_state,
@@ -72,26 +73,32 @@ class Conversations::EventDataPresenter < SimpleDelegator
       custom_archived: custom_archived,
       custom_attributes: custom_attributes,
       snoozed_until: snoozed_until,
-      unread_count: unread_incoming_messages.count,
+      unread_count: message_summary.unread_count,
       first_reply_created_at: first_reply_created_at,
       priority: priority,
       waiting_since: waiting_since.to_i,
       **push_timestamps,
-      **group_left_data,
+      **group_replica_data,
       **whatsapp_missing_data,
+      **group_reply_data,
       **redirect_origin_data
     }
   end
 
-  # Whether THIS thread's number has left the WhatsApp group. The group contact is
-  # account-scoped and can be in two inboxes of one account, so the answer belongs to the
-  # conversation rather than to the contact every thread shares. Absent, rather than
-  # false, on everything that is not a group: the question does not apply there, and the
-  # conversation partial leaves it out on the same terms.
-  def group_left_data
-    return {} unless group_type_group?
+  # Same field, on the same terms, as the conversation partial (Whatsapp::Groups::ReplyNotice).
+  def group_reply_data
+    return {} unless Whatsapp::Groups::ReplyNotice.carried_by?(self)
 
-    { group_left: contact_inbox&.group_left? }
+    { group_reply_reason: Whatsapp::Groups::ReplyNotice.reason_for(self) }
+  end
+
+  # A WhatsApp group's replica (Whatsapp::Groups::Replicas), with its unread rows, which the dashboard
+  # merges into the group's consolidated entry (Whatsapp::Groups::Consolidation). Absent on everything
+  # else, as in the conversation partial.
+  def group_replica_data
+    return {} unless group_type_group? && Whatsapp::Groups::Replicas.conversation?(self)
+
+    { group_replica: true, group_unread_keys: Whatsapp::Groups::Consolidation.unread_keys(__getobj__) }
   end
 
   # Same field, on the same terms, as the conversation partial: see the comment there.
@@ -105,7 +112,7 @@ class Conversations::EventDataPresenter < SimpleDelegator
   # per-account number, the same one `id` above carries) — never the primary key, which is a
   # different number for the same conversation and is what a consumer would silently mis-join on.
   #
-  # ALWAYS present, nil included, and that is the opposite of group_left right above. The two look
+  # ALWAYS present, nil included, and that is the opposite of the group fields above. The two look
   # alike and are not: a conversation does not stop being a group, but a pairing IS cleared — by a
   # re-entry whose token names no origin (see the widget controller). Omitting nil would make that
   # clear indistinguishable from "this conversation was never part of an episode", and a consumer

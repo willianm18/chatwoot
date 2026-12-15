@@ -3,6 +3,10 @@
 # Table name: contact_inboxes
 #
 #  id                          :bigint           not null, primary key
+#  group_enabled               :boolean          default(FALSE), not null
+#  group_filed_since           :datetime
+#  group_hidden_at             :datetime
+#  group_last_activity_at      :datetime
 #  group_left_at               :datetime
 #  hmac_verified               :boolean          default(FALSE)
 #  pubsub_token                :string
@@ -15,11 +19,12 @@
 #
 # Indexes
 #
-#  index_contact_inboxes_on_contact_id              (contact_id)
-#  index_contact_inboxes_on_inbox_id                (inbox_id)
-#  index_contact_inboxes_on_inbox_id_and_source_id  (inbox_id,source_id) UNIQUE
-#  index_contact_inboxes_on_pubsub_token            (pubsub_token) UNIQUE
-#  index_contact_inboxes_on_source_id               (source_id)
+#  index_contact_inboxes_on_contact_id               (contact_id)
+#  index_contact_inboxes_on_contact_id_and_inbox_id  (contact_id,inbox_id)
+#  index_contact_inboxes_on_inbox_id                 (inbox_id)
+#  index_contact_inboxes_on_inbox_id_and_source_id   (inbox_id,source_id) UNIQUE
+#  index_contact_inboxes_on_pubsub_token             (pubsub_token) UNIQUE
+#  index_contact_inboxes_on_source_id                (source_id)
 #
 
 class ContactInbox < ApplicationRecord
@@ -35,6 +40,19 @@ class ContactInbox < ApplicationRecord
 
   has_many :conversations, dependent: :destroy_async
 
+  # Whether this inbox shows a WhatsApp group it is in (`group_enabled`, only meaningful on a group
+  # contact's row in a real inbox). A group starts off in every inbox, each inbox turns it on or off
+  # on its own, and the inbox's agents see the group in its replica there (Whatsapp::Groups::Replicas),
+  # whose row's `group_filed_since` says since when the group's messages are kept.
+  scope :group_enabled, -> { where(group_enabled: true) }
+  # The rows of groups this inbox's number is still in, read the way #group_left? reads them: the
+  # column, or the legacy flag on the contact left by a worker from the release before it.
+  scope :group_not_left, lambda {
+    joins(:contact).where(group_left_at: nil)
+                   .where("COALESCE(contacts.additional_attributes -> 'group_left', 'null'::jsonb) IN " \
+                          "('null'::jsonb, 'false'::jsonb, '\"\"'::jsonb, '[]'::jsonb, '{}'::jsonb)")
+  }
+
   # A merge moves this row under a contact with its own phone, and a session inbox sends to
   # the contact's phone: the "no WhatsApp" answer was about the old one.
   before_update -> { self.whatsapp_missing_checked_at = nil }, if: :will_save_change_to_contact_id?
@@ -43,10 +61,13 @@ class ContactInbox < ApplicationRecord
   after_update_commit :broadcast_whatsapp_missing_change, if: :saved_change_to_whatsapp_missing_checked_at?
 
   # contact_inboxes that are not associated with any conversation
+  # A WhatsApp group's rows are not stale for holding no conversation: the group's conversation is
+  # kept in the system inbox, and the rows of the real inboxes say where the group is on (#1050).
   scope :stale_without_conversations, lambda { |time_period|
     left_joins(:conversations)
       .where('contact_inboxes.created_at < ?', time_period)
       .where(conversations: { contact_id: nil })
+      .where.not(contact_id: Contact.where(group_type: :group).select(:id))
   }
 
   def webhook_data
@@ -212,21 +233,59 @@ class ContactInbox < ApplicationRecord
   # clears it and they never left.
   def group_left? = group_left_at.present? || legacy_group_left?
 
+  # The number leaving closes the inbox's replica to replies (Whatsapp::Groups::Replicas.reply_open?).
+  # As when the group is turned off there, an assignee who saw it only through this inbox is left
+  # unassigned (Whatsapp::Groups::Disable.run).
+  # The same departure is heard by every member inbox whose session is up
+  # (Whatsapp::Groups::AccountNumbers), so the row is read again under the group lock and its own
+  # row lock, which is the only lock a group never turned on has: whichever inbox comes second finds
+  # it already marked and changes nothing.
   def mark_group_left!
     convert_legacy_group_left!
     return if group_left_at.present?
 
-    update!(group_left_at: Time.current)
+    marked = false
+    left = Whatsapp::Groups::Disable.run(contact) do
+      with_lock do
+        next [] if group_left_at.present?
+
+        marked = true
+        update!(group_left_at: Time.current)
+        group_enabled? ? [inbox_id] : []
+      end
+    end
+    Whatsapp::Groups::AudienceChange.new(group_contact: contact, turned_off: left).perform if marked
   end
 
+  # A number that comes back counts again from now on. When the group was kept by no number while
+  # it was out, what the group sent meanwhile is not kept (Whatsapp::Groups::SystemInbox.resume_filing!).
+  # Read again under the same locks as #mark_group_left!.
   def mark_group_rejoined!
     convert_legacy_group_left!
     return if group_left_at.nil?
 
-    update!(group_left_at: nil)
+    marked = false
+    Whatsapp::Groups::SystemInbox.under_group_lock(contact) do
+      with_lock do
+        next if group_left_at.nil?
+
+        marked = true
+        next rejoin_replica! if Whatsapp::Groups::Replicas.group?(contact)
+
+        Whatsapp::Groups::SystemInbox.resume_filing!(contact) { update!(group_left_at: nil) }
+      end
+    end
+    Whatsapp::Groups::AudienceChange.new(group_contact: contact).perform if marked
   end
 
   private
+
+  # A number back in a group filed in replicas files again in its own replica, from now on
+  # (Whatsapp::Groups::Replicas).
+  def rejoin_replica!
+    update!(group_left_at: nil)
+    Whatsapp::Groups::SystemInbox.move_boundary!(self, Time.current)
+  end
 
   # The migration that introduced the column deleted `group_left` from every contact, so
   # a truthy one can only have been written by a worker from the release before it: the

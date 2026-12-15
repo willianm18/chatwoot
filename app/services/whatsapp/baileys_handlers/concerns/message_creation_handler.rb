@@ -3,6 +3,25 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
 
   private
 
+  # The inbox a message is filed in: the account's system inbox while GroupRelayHandler files a
+  # group message, this one otherwise, a group's replica included.
+  def filing_inbox
+    @filing_admission&.filing_inbox || inbox
+  end
+
+  # Filing into the system inbox, for another inbox than the one delivering.
+  def relaying?
+    @filing_admission.present? && !@filing_admission.replica?
+  end
+
+  # A group message names the inbox that delivered it, which is where its file is fetched. In a
+  # replica, a message another of the account's numbers wrote names that number's inbox instead.
+  def relay_content_attributes
+    return @replica_stamp || {} unless relaying?
+
+    { Whatsapp::Groups::Admission::DELIVERED_BY => inbox.id }
+  end
+
   def build_and_save_message(conversation:, sender:, attach_media: false)
     return build_and_save_contact_messages(conversation: conversation, sender: sender) if message_type == 'contact'
 
@@ -13,6 +32,7 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
 
     @message.save!
 
+    # Acknowledged through the number that delivered it, never the system inbox's.
     inbox.channel.received_messages([@message], conversation) if incoming?
 
     @message
@@ -22,12 +42,17 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   # sender, while a message the session sent (echoed back by WhatsApp) is stored sender-less.
   def webhook_message_attributes(sender)
     {
-      account_id: inbox.account_id,
-      inbox_id: inbox.id,
+      account_id: filing_inbox.account_id,
+      # A reaction to a message a replica filed before the account turned replicas off goes in that
+      # replica, with its conversation (GroupRelayHandler#relayed_reaction_conversation).
+      inbox_id: @filing_admission && @conversation ? @conversation.inbox_id : filing_inbox.id,
       source_id: raw_message_id,
       sender: incoming? ? sender : nil,
       message_type: incoming? ? :incoming : :outgoing,
-      content_attributes: build_message_content_attributes
+      # The account's number that wrote a group message (GroupRelayHandler#relayed_participant).
+      sent_via_inbox_id: (@sent_via_number&.id unless incoming?),
+      content_attributes: build_message_content_attributes.merge(relay_content_attributes),
+      provider_ingested: true
     }
   end
 
@@ -48,8 +73,7 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
 
     reserved = Message.where(conversation_id: contact.conversations.where(inbox_id: inbox.id).select(:id))
                       .where(message_type: :outgoing)
-                      .where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' = ?", raw_message_id)
-                      .first
+                      .where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' = ?", raw_message_id).first
     return false if reserved.nil?
 
     confirm_source_id(reserved) if reserved.source_id.blank?
@@ -73,7 +97,7 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
       reserved, { source_id: raw_message_id }
     ) == :revoke
 
-    ::Messages::DeleteOnChannelJob.perform_later(reserved.id)
+    Messages::DeleteOnChannelJob.perform_later(reserved.id)
   end
 
   # Mirrors the Cloud provider (create_contact_messages): one message per shared
@@ -118,7 +142,7 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   # flow could have picked (or created) a different one. Find the row first,
   # then operate on its real `existing.conversation`.
   def mark_existing_reaction_as_removed(sender:)
-    target_external_id = unwrap_message_content(@raw_message[:message]).dig(:reactionMessage, :key, :id)
+    target_external_id = reaction_target_external_id
     return if target_external_id.blank?
 
     existing = find_existing_reaction(sender, target_external_id)
@@ -141,7 +165,7 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
     # Scope by inbox: the senderless outgoing branch would otherwise match any
     # reaction with the same provider message id, and two inboxes that ever
     # receive colliding WhatsApp ids would step on each other's rows.
-    base = Message.where(inbox_id: inbox.id)
+    base = Message.where(inbox_id: filing_inbox.id)
                   .where("#{json_path}->>'is_reaction' = 'true'")
                   .where("#{json_path}->>'in_reply_to_external_id' = ?", target_external_id)
     matches = if incoming?
@@ -149,8 +173,10 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
               else
                 # Multi-device: agent reacted via the connected phone, so the
                 # local row has no agent (sender_id IS NULL) and is outgoing.
-                base.where(sender_id: nil, sender_type: nil)
-                    .where(message_type: Message.message_types[:outgoing])
+                # In a group, the reaction of the number that removed it: every
+                # number of the account reacts on its own row (sent_via_inbox_id).
+                own = base.where(sender_id: nil, sender_type: nil).where(message_type: Message.message_types[:outgoing])
+                relaying? ? own.where(sent_via_inbox_id: @sent_via_number&.id) : own
               end
     # Active-only: when the only matches are already deleted, this returns nil
     # so the caller no-ops instead of re-deleting and bumping the conversation
@@ -168,10 +194,10 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
     content_attributes[:external_sender_name] = 'WhatsApp' unless incoming?
 
     if type == 'reaction'
-      content_attributes[:in_reply_to_external_id] = msg.dig(:reactionMessage, :key, :id)
+      content_attributes[:in_reply_to_external_id] = reaction_target_external_id
       content_attributes[:is_reaction] = true
-    elsif reply_to_message_id
-      content_attributes[:in_reply_to_external_id] = reply_to_message_id
+    elsif (quoted_id = reply_to_message_id)
+      content_attributes[:in_reply_to_external_id] = quoted_id
     elsif type.in?(%w[unsupported masked view_once])
       add_contentless_attributes(content_attributes, type)
     end
@@ -208,7 +234,11 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   end
 
   def attach_media_to_message
-    attachment_file = download_attachment_file
+    # A group replica whose file another replica already holds reads it from there
+    # (MessageGroupContent): nothing to fetch, and nothing missing.
+    return if @filing_admission&.replica? && @filing_admission.shared_file?(raw_message_id)
+
+    attachment_file = @group_media ? prefetched_group_media : download_attachment_file
     msg = unwrap_message_content(@raw_message[:message])
 
     attachment = @message.attachments.build(
@@ -220,6 +250,14 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   rescue Down::Error => e
     @message.is_unsupported = true
     Rails.logger.error "Failed to download attachment for message #{raw_message_id}: #{e.message}"
+  end
+
+  # A group's file, fetched before any chat lock was taken (GroupRelayHandler); never inside one.
+  # Missing only when the group was shown between that check and the lock.
+  def prefetched_group_media
+    raise @group_media[:error] if @group_media.key?(:error)
+
+    @group_media[:file] || raise(Down::Error, 'the group file was not fetched before filing')
   end
 
   def download_attachment_file

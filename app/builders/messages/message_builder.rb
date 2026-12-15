@@ -31,6 +31,8 @@ class Messages::MessageBuilder
 
   def perform
     @message = @conversation.messages.build(message_params)
+    # Its `source_id`, when the caller gave one, says nothing the provider confirmed (MessageGroupContent).
+    @message.written_by_client = true
     process_attachments
     process_emails
     # When the message has no quoted content, it will just be rendered as a regular message
@@ -59,7 +61,10 @@ class Messages::MessageBuilder
   # as proof that a file is waiting to be downloaded from the provider. A client that could
   # set them would have the provider download a URL of its choosing with the connector's
   # token (Whatsapp::Session::HistoryMedia).
-  SERVER_CONTENT_ATTRIBUTES = %w[history_media pending_media pending_chat imported history_archive media_unavailable].freeze
+  # `group_migrated_from` names the system row a moved WhatsApp group message came from, which a rollback
+  # of the move writes back to (Whatsapp::Groups::ReplicaMigration::Rollback).
+  SERVER_CONTENT_ATTRIBUTES = %w[history_media pending_media pending_chat imported history_archive media_unavailable
+                                 group_migrated_from].freeze
 
   def process_attachments
     (Array(@attachments) + forwarded_attachments).each do |uploaded_attachment|
@@ -77,6 +82,8 @@ class Messages::MessageBuilder
       attachment.file_type = attachment_file_type(uploaded_attachment)
       tag_voice_message(attachment)
       tag_video_note(attachment)
+      next if signed_blob_outside_account?(uploaded_attachment)
+
       transcode_attachment(attachment, file_like_source(uploaded_attachment)) if should_transcode?(attachment)
     end
   end
@@ -96,6 +103,16 @@ class Messages::MessageBuilder
     return @blobs_by_signed_id[signed_id] if @blobs_by_signed_id.key?(signed_id)
 
     @blobs_by_signed_id[signed_id] = ActiveStorage::Blob.find_signed(signed_id)
+  end
+
+  # Transcoding reads the blob and attaches the converted copy as a new upload, which would carry a
+  # blob from another account past Attachment#file_blob_within_account. Left untouched, the signed
+  # ID stays the attachable and that validation refuses the message.
+  def signed_blob_outside_account?(uploaded_attachment)
+    return false unless uploaded_attachment.is_a?(String)
+
+    blob = blob_for(uploaded_attachment)
+    blob.present? && !AccountBlobFinder.new(@account).accessible?(blob)
   end
 
   # The name the caller used when they picked the file, whichever of the three shapes they sent.
@@ -321,9 +338,9 @@ class Messages::MessageBuilder
   end
 
   def message_type
-    if @conversation.inbox.channel_type != 'Channel::Api' && @message_type == 'incoming'
-      raise StandardError, 'Incoming messages are only allowed in Api inboxes'
-    end
+    raise StandardError, 'Message type is not supported' unless Message.message_types.key?(@message_type)
+
+    raise StandardError, 'Incoming messages are only allowed in Api inboxes' if !@conversation.inbox.api? && @message_type == 'incoming'
 
     @message_type
   end

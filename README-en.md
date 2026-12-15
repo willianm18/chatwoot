@@ -18,6 +18,13 @@
 
 </div>
 
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/conversa-en-dark.png">
+  <img alt="Labeled conversations alongside a WhatsApp chat with a voice note, a quoted reply, a heart reaction and read receipts." src="docs/readme/conversa-en-light.png">
+</picture>
+</p>
+
 ## About
 
 Chatwoot fazer.ai is a fork of official Chatwoot, maintained by fazer.ai (FAZER.AI LTDA). Chatwoot Inc. develops the original product and is a separate company.
@@ -48,6 +55,13 @@ Agents communicate within the support platform, through public or private channe
 
 The Pro edition provides the full internal chat.
 
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/chat-en-dark.png">
+  <img alt="Agents in the public sales channel share reactions, reply in a thread and mention a conversation." src="docs/readme/chat-en-light.png">
+</picture>
+</p>
+
 ### Conversations and messages
 
 - Scheduled messages, including recurring messages or WhatsApp templates. You can hold a scheduled message if the customer replies first.
@@ -56,6 +70,13 @@ The Pro edition provides the full internal chat.
 - Keep a conversation assigned to the agent who claimed it.
 - Per-inbox signatures.
 - Personal or shared custom filters, including filters for contacts or conversations missing a custom attribute.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/agenda-en-dark.png">
+  <img alt="Message scheduler with preset times, recurrence options and the option to hold the message if the customer replies first turned on." src="docs/readme/agenda-en-light.png" width="560">
+</picture>
+</p>
 
 ### Automations and integrations
 
@@ -152,7 +173,7 @@ Your database and attachments are preserved, along with your settings.
 - Installation and usage questions: [Comunidade Lucas Moreira Q&A](https://www.lucasmoreira.ai/c/perguntas-e-respostas).
 - Bugs and feature requests: [GitHub issues](https://github.com/fazer-ai/chatwoot/issues).
 - Videos in Portuguese: [Lucas Moreira's channel](https://youtube.com/@eulucassmoreira).
-- API documentation, including Kanban: [docs-chatwoot.fazer.ai](https://docs-chatwoot.fazer.ai).
+- API documentation, including Kanban: [docs.fazer.ai/en/docs/chatwoot/authentication](https://docs.fazer.ai/en/docs/chatwoot/authentication).
 
 ## License
 

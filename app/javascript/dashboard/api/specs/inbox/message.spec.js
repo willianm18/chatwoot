@@ -29,6 +29,44 @@ describe('#ConversationAPI', () => {
       window.axios = originalAxios;
     });
 
+    // No group reply names another number to leave through since #1138: one path for every reply.
+    it('#create, #retry and #delete use the plain message paths, whatever is passed', () => {
+      const request = vi.fn(() => Promise.resolve());
+      window.axios = Object.assign(request, axiosMock);
+
+      messageAPI.create({
+        conversationId: 12,
+        message: 'oi',
+        sendAsInboxId: 9,
+      });
+      messageAPI.retry(12, 5, { sentViaInboxId: 9 });
+      messageAPI.delete(12, 5, { sentViaInboxId: 9 });
+
+      expect(request.mock.calls[0][0].url).toBe(
+        '/api/v1/conversations/12/messages'
+      );
+      expect(request.mock.calls[0][0].data.send_as_inbox_id).toBeUndefined();
+      expect(axiosMock.post.mock.calls.map(([url]) => url)).toEqual([
+        '/api/v1/conversations/12/messages/5/retry',
+      ]);
+      expect(axiosMock.delete.mock.calls.map(([url]) => url)).toEqual([
+        '/api/v1/conversations/12/messages/5',
+      ]);
+    });
+
+    it('#toggleReaction names no other number', () => {
+      messageAPI.toggleReaction(12, 5, '👍', 'echo-1', 9);
+      expect(axiosMock.post).toHaveBeenCalledWith(
+        '/api/v1/conversations/12/messages/5/reactions',
+        { emoji: '👍', echo_id: 'echo-1' }
+      );
+      messageAPI.toggleReaction(12, 5, '👍', 'echo-2');
+      expect(axiosMock.post).toHaveBeenLastCalledWith(
+        '/api/v1/conversations/12/messages/5/reactions',
+        { emoji: '👍', echo_id: 'echo-2' }
+      );
+    });
+
     it('#getPreviousMessages', () => {
       messageAPI.getPreviousMessages({
         conversationId: 12,
@@ -158,6 +196,21 @@ describe('#ConversationAPI', () => {
 
       expect(formPayload.get('email_html_content')).toBeNull();
       expect(formPayload.getAll('forwarded_attachment_ids[]')).toEqual([]);
+    });
+
+    it('carries no group member inbox in either payload shape', () => {
+      expect(
+        buildCreatePayload({ message: 'oi', echoId: 47, sendAsInboxId: 9 })
+          .send_as_inbox_id
+      ).toBeUndefined();
+
+      const formPayload = buildCreatePayload({
+        message: 'oi',
+        echoId: 48,
+        sendAsInboxId: 9,
+        files: [new Blob(['test-content'], { type: 'application/pdf' })],
+      });
+      expect(formPayload.get('send_as_inbox_id')).toBeNull();
     });
 
     it('includes the forwarded email fields in the object payload', () => {

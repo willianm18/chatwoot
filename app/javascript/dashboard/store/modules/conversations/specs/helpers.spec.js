@@ -32,6 +32,26 @@ describe('#applyPageFilters archived', () => {
 });
 
 describe('Conversation Helpers', () => {
+  describe('#applyPageFilters by inbox', () => {
+    it("keeps a group's replica in its own inbox only", () => {
+      const replica = { status: 'open', inbox_id: 2, group_replica: true };
+      expect(applyPageFilters(replica, { inboxId: 2, status: 'open' })).toBe(
+        true
+      );
+      expect(applyPageFilters(replica, { inboxId: 3, status: 'open' })).toBe(
+        false
+      );
+    });
+
+    it('keeps the inbox of any other conversation as the only match', () => {
+      const chat = { status: 'open', inbox_id: 2 };
+      expect(applyPageFilters(chat, { inboxId: 2, status: 'open' })).toBe(true);
+      expect(applyPageFilters(chat, { inboxId: 3, status: 'open' })).toBe(
+        false
+      );
+    });
+  });
+
   describe('#isStaleConversation', () => {
     it('is stale when the incoming row is older than the stored one', () => {
       expect(

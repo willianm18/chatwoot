@@ -113,11 +113,9 @@ fluxo da skill `sync-fork` não se aplicam como estão.
   remapeado de `blue*` para `ruby*` (importa `ruby`/`rubyDark` do `@radix-ui/colors`); (2) token `n.brand`
   (design system novo, usado em `components-next` via `bg-n-brand`) de `#2781F6` para `#9F1239`. O visível no
   dashboard atual vem do `n.brand`. Reverter = voltar `woot` para `blue*` e `n.brand` para `#2781F6`.
-- `app/javascript/dashboard/helper/editorHelper.js` e
-  `app/javascript/dashboard/routes/dashboard/settings/profile/MessageSignature.vue` — opção de separador de
-  assinatura **"Sem linha em branco"** (`none` → `\n`), além de `blank`/`--`. i18n da chave `NONE` no overlay
-  (`fazer-ai/locale/<locale>/custom.json`). Enviado também à fazer.ai como contribuição; quando eles mergearem,
-  remover nossa chave do overlay no sync. Reverter = tirar `none` do mapa e a opção da lista.
+- ~~Separador de assinatura "Sem linha em branco"~~ — **absorvido pela fazer.ai** (#967). No sync da `.165`
+  (2026-12-15) o nosso `fazer-ai/locale/<locale>/custom.json` foi apagado: a chave `NONE` vem do `settings.json`
+  deles. Não há mais diferença nossa aqui.
 - **Encaminhar mensagem (WhatsApp nativo)** — Fase 1 (uma mensagem pelo menu de contexto). Edições em arquivos
   do upstream, mínimas:
   - `config/routes.rb` — `resources :forwards, only: [:create]` aninhado na conversa (bloco
@@ -161,6 +159,13 @@ fluxo da skill `sync-fork` não se aplicam como estão.
   no overlay (en/pt_BR/es). Design/plano em `docs/superpowers/` (`*-whatsapp-groups-send-and-forward*`).
   Reverter = restaurar `validate_source_conversation!` e o filtro só-telefone em `forwards#contacts`/
   `validate_target_contact!`, e tirar o gate de grupo no painel.
+  Réplicas de grupo (sync `.165`, 2026-12-15): desde a `.160` da fazer.ai cada caixa com o grupo ligado tem
+  a sua conversa (réplica, `Whatsapp::Groups::Replicas`) e o dashboard mostra uma timeline consolidada.
+  (1) Destino grupo → `resolve_group_conversation!` usa a **réplica da caixa de origem** e só se
+  `Replicas.reply_open?` (número ainda no grupo + grupo ligado); senão 422. (2) Origem na timeline
+  consolidada → o controller passa `source_conversations: Consolidation.visible_replicas(...)`, porque a
+  mensagem mostrada pode ser linha de outra réplica. (3) `forwards#contacts` só lista grupo com
+  `contact_inboxes.group_enabled` e sem `group_left_at` naquela caixa.
 - **Enviar mensagem a um grupo pela página do contato** (2026-12-01) — "Enviar mensagem" num contato-grupo
   (`group_type === 'group'`) **não abre o composer** (grupo não vira chamado e tem conversa única); vai
   direto pra conversa existente do grupo. Edição mínima no upstream:
@@ -402,6 +407,13 @@ fluxo da skill `sync-fork` não se aplicam como estão.
     (`specs/2026-11-16-archived-v2-placement-design.md`, `plans/2026-11-16-archived-v2-placement.md`).
     Reverter = tirar a prop `icon`, as rotas v2, o item da sidebar, `archived_count` do finder/meta/store e a
     independência de status (a v1 segue funcionando).
+  - **Réplicas de grupo** (sync `.165`, 2026-12-15): a fazer.ai pôs `ConversationFinder::GroupConsolidation` na
+    frente do finder, com contador próprio das abas. Para ele não contar arquivadas, o `perform` chama
+    `count_outside_archive` (estreita `@conversations` a `custom_archived: false` em volta do
+    `set_count_for_all_conversations`, que voltou a ser **idêntico ao upstream**); `archived_count` conta
+    `DISTINCT Consolidation::KEY_SQL` na lista consolidada (grupo arquivado em 2 caixas = 1). O
+    `custom_archives_controller` arquiva/desarquiva **todas as réplicas visíveis** do grupo
+    (`Consolidation.visible_replicas`), senão o grupo continuava nas abas normais pela outra réplica.
 
 ## Gotchas conhecidos do fork
 

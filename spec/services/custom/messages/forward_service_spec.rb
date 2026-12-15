@@ -144,6 +144,60 @@ RSpec.describe Custom::Messages::ForwardService do
       end
     end
 
+    # Since fazer.ai .160 a group is filed in one replica per inbox where it is on.
+    context 'when groups are filed in replicas' do
+      let(:group_contact) do
+        create(:contact, account: account, phone_number: nil, group_type: :group, identifier: '120363000000000088@g.us')
+      end
+      let(:other_inbox) do
+        create(:channel_whatsapp, account: account, provider: 'baileys', sync_templates: false, validate_provider_config: false).inbox
+      end
+
+      around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
+      def replica_in(replica_inbox, group_enabled: true)
+        row = ContactInbox.create!(inbox: replica_inbox, contact: group_contact, source_id: '120363000000000088', group_enabled: group_enabled)
+        create(:conversation, account: account, inbox: replica_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
+      end
+
+      it 'forwards into the source inbox replica of the target group' do
+        replica = replica_in(inbox)
+        replica_in(other_inbox)
+        message = create(:message, account: account, inbox: inbox, conversation: source_conversation,
+                                   message_type: :incoming, content: 'manda pro grupo')
+
+        target = described_class.new(conversation: source_conversation, message_ids: [message.id],
+                                     target_contact: group_contact, user: agent).perform
+
+        expect(target).to eq(replica)
+        expect(replica.reload.messages.outgoing.last.content).to eq('manda pro grupo')
+      end
+
+      it 'refuses a group that is off on the source inbox' do
+        replica_in(inbox, group_enabled: false)
+        message = create(:message, account: account, inbox: inbox, conversation: source_conversation,
+                                   message_type: :incoming, content: 'oi')
+
+        expect do
+          described_class.new(conversation: source_conversation, message_ids: [message.id],
+                              target_contact: group_contact, user: agent).perform
+        end.to raise_error(ArgumentError, /cannot receive messages from this inbox/)
+      end
+
+      it 'forwards a message shown in the consolidated timeline from a sibling replica' do
+        on_screen = replica_in(inbox)
+        sibling = replica_in(other_inbox)
+        message = create(:message, account: account, inbox: other_inbox, conversation: sibling,
+                                   message_type: :incoming, content: 'veio pela outra caixa')
+
+        target = described_class.new(conversation: on_screen, message_ids: [message.id], target_contact: target_contact,
+                                     user: agent, source_conversations: [on_screen, sibling]).perform
+
+        expect(target.inbox).to eq(inbox)
+        expect(target.messages.outgoing.last.content).to eq('veio pela outra caixa')
+      end
+    end
+
     it 'raises for an individual target without a phone number' do
       no_phone = create(:contact, account: account, phone_number: nil)
       message = create(:message, account: account, inbox: inbox, conversation: source_conversation,

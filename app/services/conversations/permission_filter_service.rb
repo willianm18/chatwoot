@@ -9,7 +9,8 @@ class Conversations::PermissionFilterService
   end
 
   def perform
-    return conversations if user_role == 'administrator'
+    # Never the WhatsApp groups system inbox, which nobody sees (#1138), whatever relation it is handed.
+    return conversations.outside_group_system_inbox if user_role == 'administrator'
 
     accessible_conversations
   end

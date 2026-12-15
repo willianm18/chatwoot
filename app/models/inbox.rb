@@ -26,6 +26,8 @@
 #  restrict_assignment_to_working_hours :boolean          default(FALSE), not null
 #  sender_name_type                     :integer          default("friendly"), not null
 #  timezone                             :string           default("UTC")
+#  whatsapp_groups_auto_show_since      :datetime
+#  whatsapp_groups_system               :boolean          default(FALSE), not null
 #  working_hours_enabled                :boolean          default(FALSE)
 #  created_at                           :datetime         not null
 #  updated_at                           :datetime         not null
@@ -56,14 +58,17 @@ class Inbox < ApplicationRecord
   # Included after OutOfOffisable so out_of_office? can call super.
   include Custom::InboxLunchBreak
   include InboxReopenOwner
+  include InboxCsat
 
   # Not allowing characters:
-  validates :name, presence: true
+  # The WhatsApp groups system inbox has no name: it is never shown, and the column identifies it (#1100).
+  validates :name, presence: true, unless: :whatsapp_groups_system?
   validates :account_id, presence: true
   validates :timezone, inclusion: { in: TZInfo::Timezone.all_identifiers }
   validates :out_of_office_message, length: { maximum: Limits::OUT_OF_OFFICE_MESSAGE_MAX_LENGTH }
   validates :greeting_message, length: { maximum: Limits::GREETING_MESSAGE_MAX_LENGTH }
   validate :ensure_valid_max_assignment_limit
+  validate -> { errors.add(:portal_id, :invalid) if portal_id.present? && portal&.account_id != account_id }, if: :will_save_change_to_portal_id?
 
   belongs_to :account
   belongs_to :portal, optional: true
@@ -100,7 +105,11 @@ class Inbox < ApplicationRecord
 
   enum :sender_name_type, { friendly: 0, professional: 1 }
 
+  KEPT_SYSTEM_INBOX_ERROR = 'This is the internal inbox that keeps the account\'s WhatsApp group conversations; ' \
+                            'it is deleted only with the account'
+
   before_destroy :capture_filtered_unread_count_user_ids, prepend: true
+  before_destroy :keep_whatsapp_groups_system_inbox, prepend: true
   after_destroy :delete_round_robin_agents
 
   after_create_commit :dispatch_create_event
@@ -135,7 +144,23 @@ class Inbox < ApplicationRecord
     sanitized.blank? && email? ? display_name_from_email : sanitized
   end
 
+  # The WhatsApp groups system inbox holds every group conversation of its account, so it goes only with the account
+  # (#1100): the async destroy of Account#whatsapp_groups_inbox runs once the account row is gone.
+  def kept_whatsapp_groups_system_inbox?
+    whatsapp_groups_system? && Account.exists?(account_id)
+  end
+
+  # The system inbox is read as its account, whatever its row says (#1100): it is never shown as an inbox, a process
+  # from before the upgrade can still create it under the old name after the migration ran, and Enterprise exports
+  # and alerts print this straight from the model, where the account is what the issue names a group after.
+  def name
+    whatsapp_groups_system? ? account.name : super
+  end
+
   def sanitized_business_name
+    # The hidden WhatsApp groups inbox (#1091) is never named to a customer: its mail goes out under the account.
+    return sanitize_raw_name(account.name) || account.name if whatsapp_groups_system?
+
     sanitize_raw_name(business_name) || sanitized_name
   end
 
@@ -163,8 +188,10 @@ class Inbox < ApplicationRecord
     channel_type == 'Channel::WebWidget'
   end
 
+  # The hidden inbox that keeps an account's WhatsApp group conversations is built on the API
+  # channel, and is none of the things an API inbox is: no client posts to it and it has no webhook.
   def api?
-    channel_type == 'Channel::Api'
+    channel_type == 'Channel::Api' && !whatsapp_groups_system?
   end
 
   def email?
@@ -193,6 +220,12 @@ class Inbox < ApplicationRecord
 
   def assignable_agents
     (account.users.where(id: members.select(:user_id)) + account.administrators).uniq
+  end
+
+  # Whether one user is among #assignable_agents (the inbox's members and the account's administrators), without
+  # loading either list.
+  def assignable_agent?(user)
+    members.exists?(user.id) || account.administrators.exists?(user.id)
   end
 
   def inbox_type
@@ -238,6 +271,23 @@ class Inbox < ApplicationRecord
 
   # Callers (Reauthorizable) only invoke this on a real transition, so the previous
   # value is always the inverse of the new boolean value.
+  # Whether a WhatsApp group this inbox lists for the first time is shown here on its own, at the
+  # group's first message (Whatsapp::Groups::Admission). Stored as the moment it was turned on:
+  # only a group listed from then on is new, so turning it on never shows the groups already
+  # listed, and turning it off and on again starts counting again. Saving it on while it is on
+  # keeps the moment.
+  def whatsapp_groups_auto_show
+    whatsapp_groups_auto_show_since.present?
+  end
+
+  def whatsapp_groups_auto_show=(value)
+    if value
+      self.whatsapp_groups_auto_show_since ||= Time.current
+    else
+      self.whatsapp_groups_auto_show_since = nil
+    end
+  end
+
   def dispatch_reauthorization_event(reauthorization_required)
     return if ENV['ENABLE_INBOX_EVENTS'].blank?
 
@@ -246,6 +296,13 @@ class Inbox < ApplicationRecord
   end
 
   private
+
+  def keep_whatsapp_groups_system_inbox
+    return unless kept_whatsapp_groups_system_inbox?
+
+    errors.add(:base, KEPT_SYSTEM_INBOX_ERROR)
+    throw :abort
+  end
 
   def default_name_for_blank_name
     email? ? display_name_from_email : ''

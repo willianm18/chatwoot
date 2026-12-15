@@ -439,6 +439,30 @@ RSpec.describe 'Api::V1::Accounts::AutomationRulesController', type: :request do
 
     before { automation_rule.files.attach(blob) }
 
+    def create_rule_scheduling(blob_id)
+      post "/api/v1/accounts/#{account.id}/automation_rules",
+           headers: administrator.create_new_auth_token,
+           params: { name: 'Schedule a follow up', event_name: 'conversation_created', description: 'Follow up later',
+                     conditions: [{ attribute_key: 'status', filter_operator: 'equal_to', values: ['open'], query_operator: nil }],
+                     actions: [{ action_name: 'create_scheduled_message',
+                                 action_params: [{ content: 'Following up', delay_minutes: 60, blob_id: blob_id }] }] },
+           as: :json
+    end
+
+    it 'schedules a message with a fresh upload' do
+      expect { create_rule_scheduling(new_blob.signed_id) }.to change(account.automation_rules, :count).by(1)
+
+      expect(response).to have_http_status(:success)
+      expect(account.automation_rules.last.files.blobs.pluck(:id)).to eq([new_blob.id])
+    end
+
+    it 'refuses to schedule a message with a blob attached in another account' do
+      expect { create_rule_scheduling(foreign_blob.signed_id) }.not_to change(AutomationRule, :count)
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.parsed_body['error']).to eq(I18n.t('errors.attachments.invalid'))
+    end
+
     it 'rejects a foreign raw blob id after an existing attachment without changing the rule' do
       patch "/api/v1/accounts/#{account.id}/automation_rules/#{automation_rule.id}",
             params: { actions: [{ action_name: 'send_attachment', action_params: [blob.id, foreign_blob.id] }] },
@@ -643,6 +667,69 @@ RSpec.describe 'Api::V1::Accounts::AutomationRulesController', type: :request do
         expect(response).to have_http_status(:success)
         expect(account.automation_rules.count).to eq(2)
       end
+    end
+  end
+
+  describe 'interactive list action' do
+    let(:list_params) do
+      { body: 'Escolha o atendimento:', button_text: 'Ver opções',
+        items: [{ title: 'Falar com vendas', description: 'Planos e preços' }, { title: 'Suporte' }] }
+    end
+
+    def create_rule_with_list(action_params, wrap: true)
+      post "/api/v1/accounts/#{account.id}/automation_rules",
+           headers: administrator.create_new_auth_token,
+           params: { name: 'Menu de entrada', event_name: 'message_created',
+                     conditions: [{ attribute_key: 'message_type', filter_operator: 'equal_to', values: ['incoming'], query_operator: nil }],
+                     actions: [{ action_name: 'send_interactive_list', action_params: wrap ? [action_params] : action_params }] },
+           as: :json
+    end
+
+    it 'answers 422 to params that are not a list of one' do
+      expect { create_rule_with_list(7, wrap: false) }.not_to change(AutomationRule, :count)
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.body).to include(I18n.t('errors.automation.interactive_list.params_invalid'))
+    end
+
+    it 'stores the list as the editor sends it' do
+      expect { create_rule_with_list(list_params) }.to change(account.automation_rules, :count).by(1)
+
+      expect(response).to have_http_status(:success)
+      expect(account.automation_rules.last.actions).to eq(
+        [{ 'action_name' => 'send_interactive_list', 'action_params' => [list_params.deep_stringify_keys] }]
+      )
+    end
+
+    # A client generated from the published schema reads action_params as declared there, so the schema
+    # has to admit the list object next to the plain values the other actions take.
+    it 'lists rule actions that match the published schema' do
+      create(:automation_rule, account: account, actions: [{ action_name: 'send_interactive_list', action_params: [list_params] }])
+      create(:automation_rule, account: account, actions: [{ action_name: 'add_label', action_params: %w[support] },
+                                                           { action_name: 'assign_team', action_params: [7] }])
+      swagger = JSON.parse(Rails.root.join('swagger/swagger.json').read)
+      resolve = lambda do |node|
+        case node
+        when Hash then node.key?('$ref') ? resolve.call(swagger.dig(*node['$ref'].delete_prefix('#/').split('/'))) : node.transform_values(&resolve)
+        when Array then node.map(&resolve)
+        else node
+        end
+      end
+      schema = JSONSchemer.schema(resolve.call(swagger.dig('components', 'schemas', 'automation_rule_item', 'properties', 'actions')))
+
+      get "/api/v1/accounts/#{account.id}/automation_rules", headers: administrator.create_new_auth_token, as: :json
+
+      rules = response.parsed_body['payload']
+      expect(rules.size).to eq(2)
+      rules.each { |rule| expect(schema.validate(rule['actions']).map { |error| error['data_pointer'] }).to eq([]) }
+    end
+
+    it 'refuses a list over the WhatsApp limits' do
+      expect { create_rule_with_list(list_params.merge(button_text: 'Um texto de botão longo demais')) }
+        .not_to change(AutomationRule, :count)
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.body).to include(I18n.t('errors.automation.interactive_list.button_text_too_long'))
     end
   end
 end
