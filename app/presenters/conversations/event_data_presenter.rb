@@ -55,7 +55,8 @@ class Conversations::EventDataPresenter < SimpleDelegator
     message.merge(conversation: message[:conversation].except(:assignee_id))
   end
 
-  def push_data # rubocop:disable Metrics/MethodLength
+  # A flat payload: each key is one read, so its size is not branching to split up.
+  def push_data # rubocop:disable Metrics/MethodLength, Metrics/AbcSize
     {
       additional_attributes: additional_attributes,
       **push_reply_state,
