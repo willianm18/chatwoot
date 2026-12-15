@@ -36,18 +36,25 @@ class HookListener < BaseListener
 
   private
 
+  # No integration hears about the WhatsApp groups system inbox (#1138).
   def execute_hooks(event, message)
+    return if Whatsapp::Groups::SystemInbox.system?(message.inbox)
+
     message.account.hooks.find_each do |hook|
       # In case of dialogflow, we would have a hook for each inbox.
       # Which means we will execute the same hook multiple times if the below filter isn't there
       next if hook.inbox.present? && hook.inbox != message.inbox
       next unless supported_hook_event?(hook, event.name)
+      # Another of the account's numbers in a group replica: no bot answers it (#1128).
+      next if hook.app_id == 'dialogflow' && message.account_echo?
 
       HookJob.perform_later(hook, event.name, message: message, previous_changes: event.data[:previous_changes])
     end
   end
 
   def execute_account_hooks(event, account, event_data = {})
+    return if Whatsapp::Groups::SystemInbox.system?(event_data[:conversation]&.inbox)
+
     account.hooks.account_hooks.find_each do |hook|
       next unless supported_hook_event?(hook, event.name)
 

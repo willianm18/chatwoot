@@ -1,3 +1,4 @@
+import { groupActions, isConsolidatedChat } from './groupConsolidation';
 import types from '../../mutation-types';
 import { rethrowWithResponse } from 'dashboard/store/utils/api';
 import ConversationApi from '../../../api/inbox/conversation';
@@ -106,6 +107,7 @@ const CATCH_UP_PAGE_SIZE = 100;
 const MAX_CATCH_UP_PAGES = 20;
 
 const actions = {
+  ...groupActions,
   getConversation: async ({ commit, dispatch }, conversationId) => {
     try {
       const response = await ConversationApi.show(conversationId);
@@ -275,18 +277,21 @@ const actions = {
     commit(types.CLEAR_CURRENT_CHAT_WINDOW);
   },
 
-  fetchPreviousMessages: ({ commit, dispatch }, data) => {
+  fetchPreviousMessages: ({ commit, dispatch, state }, data) => {
+    const chat = state.allConversations.find(c => c.id === data.conversationId);
+    const consolidated = isConsolidatedChat(state, chat);
     const requestKey = JSON.stringify([
       MessageApi.url,
       data.conversationId,
       data.before,
       data.after,
+      consolidated,
     ]);
     if (pendingHistoryRequests.has(requestKey)) {
       return pendingHistoryRequests.get(requestKey);
     }
 
-    const request = MessageApi.getPreviousMessages(data)
+    const request = MessageApi.getPreviousMessages({ ...data, consolidated })
       .then(({ data: { meta, payload } }) => {
         commit(`conversationMetadata/${types.SET_CONVERSATION_METADATA}`, {
           id: data.conversationId,
@@ -296,6 +301,12 @@ const actions = {
           id: data.conversationId,
           data: payload,
         });
+        if (chat?.group_replica) {
+          commit('SET_GROUP_TIMELINE_LOADED', {
+            id: data.conversationId,
+            consolidated,
+          });
+        }
         dispatch('autoTranslateMessages', data.conversationId);
         // A short backward page means the start is reached; `after` requests only prove it when empty.
         const hasReachedFirstMessage = data.after
@@ -364,6 +375,7 @@ const actions = {
         const { data } = await MessageApi.getPreviousMessages({
           conversationId,
           after: cursor,
+          consolidated: isConsolidatedChat(state, selectedChat),
         });
         meta = data.meta;
         payload = payload.concat(data.payload);
@@ -391,6 +403,12 @@ const actions = {
         id: conversationId,
         data: sortedMessages,
       });
+      if (selectedChat.group_replica) {
+        commit('SET_GROUP_TIMELINE_LOADED', {
+          id: conversationId,
+          consolidated: isConsolidatedChat(state, selectedChat),
+        });
+      }
       commit(types.SET_LAST_MESSAGE_ID_IN_SYNC_CONVERSATION, {
         conversationId,
         messageId: null,
@@ -425,7 +443,16 @@ const actions = {
     });
   },
 
-  async setActiveChat({ commit, dispatch }, { data, after }) {
+  async setActiveChat({ commit, dispatch, state }, { data, after }) {
+    // A WhatsApp group replica's messages loaded for the other view, plain or consolidated (#1131).
+    if (
+      data.dataFetched !== undefined &&
+      data.group_replica === true &&
+      (Boolean(data.messagesConsolidated) !== isConsolidatedChat(state, data) ||
+        (data.groupTimelineStale && isConsolidatedChat(state, data)))
+    ) {
+      commit('RESET_GROUP_TIMELINE', data.id);
+    }
     commit(types.SET_CURRENT_CHAT_WINDOW, data);
     if (data.dataFetched === undefined) {
       // Reset only when refetching — a re-activated short conversation has no scroll to earn it back.
@@ -438,7 +465,11 @@ const actions = {
           // the fetch still resolves and SET_CHAT_DATA_FETCHED runs — reading
           // `.id` off `undefined` here used to throw and leave the chat stuck
           // with `dataFetched` unset, which also blocks scroll pagination.
-          before: data.messages[0]?.id,
+          // A group's consolidated view starts at the group's newest page: the seed is the opened
+          // replica's last message, and another replica may hold newer rows.
+          before: isConsolidatedChat(state, data)
+            ? undefined
+            : data.messages[0]?.id,
           conversationId: data.id,
         });
         commit(types.SET_CHAT_DATA_FETCHED, data.id);
@@ -899,12 +930,13 @@ const actions = {
 
   updateCustomAttributes: async (
     { commit },
-    { conversationId, customAttributes }
+    { conversationId, customAttributes, merge = false }
   ) => {
     try {
       const response = await ConversationApi.updateCustomAttributes({
         conversationId,
         customAttributes,
+        merge,
       });
       const { custom_attributes } = response.data;
       commit(types.UPDATE_CONVERSATION_CUSTOM_ATTRIBUTES, {

@@ -18,6 +18,13 @@
 
 </div>
 
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/conversa-pt-dark.png">
+  <img alt="Lista de conversas com etiquetas e atendimento pelo WhatsApp com mensagem de voz, resposta com citação e reação de coração." src="docs/readme/conversa-pt-light.png">
+</picture>
+</p>
+
 ## O que é
 
 Chatwoot fazer.ai é um fork do Chatwoot oficial, mantido pela fazer.ai (FAZER.AI LTDA). A Chatwoot Inc. desenvolve o produto original e é uma empresa separada.
@@ -48,6 +55,13 @@ A equipe conversa dentro do atendimento, em canais públicos ou privados e por m
 
 A edição Pro libera o chat interno completo.
 
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/chat-pt-dark.png">
+  <img alt="Canal público de vendas no chat interno com reações, uma thread com duas respostas e menção a uma conversa." src="docs/readme/chat-pt-light.png">
+</picture>
+</p>
+
 ### Conversas e mensagens
 
 - Mensagens agendadas, inclusive recorrentes ou com template do WhatsApp. Você pode suspender o envio se o cliente responder antes.
@@ -56,6 +70,13 @@ A edição Pro libera o chat interno completo.
 - Conversa travada no agente que a assumiu.
 - Assinatura por caixa de entrada.
 - Filtros personalizados pessoais ou globais, inclusive para encontrar contatos ou conversas com atributo personalizado ausente.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/agenda-pt-dark.png">
+  <img alt="Janela de agendamento com atalhos de horário, recorrência e opção ativada para suspender o envio se o cliente responder antes." src="docs/readme/agenda-pt-light.png" width="560">
+</picture>
+</p>
 
 ### Automações e integrações
 
@@ -152,7 +173,7 @@ O banco e os anexos são mantidos, assim como as configurações.
 - Dúvidas de instalação e uso: [perguntas e respostas da Comunidade Lucas Moreira](https://www.lucasmoreira.ai/c/perguntas-e-respostas).
 - Bugs e pedidos de funcionalidade: [issues no GitHub](https://github.com/fazer-ai/chatwoot/issues).
 - Vídeos em português: [canal Lucas Moreira](https://youtube.com/@eulucassmoreira).
-- Documentação da API, inclusive Kanban: [docs-chatwoot.fazer.ai](https://docs-chatwoot.fazer.ai).
+- Documentação da API, inclusive Kanban: [docs.fazer.ai/docs/chatwoot/authentication](https://docs.fazer.ai/docs/chatwoot/authentication).
 
 ## Licença
 

@@ -2,6 +2,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   include Events::Types
 
   before_action :ensure_api_inbox, only: :update
+  before_action :check_group_address!, only: [:edit_content, :destroy]
 
   def index
     @messages = message_finder.perform
@@ -35,7 +36,14 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
       # with, and dropping the reservation would leave its echo unmatchable — the deleted content
       # would come back as a fresh incoming-looking message. The forward marker survives too, so
       # replies to a deleted forward stay out of this conversation.
-      deleted_attributes = message.content_attributes.slice('forwarded_message_id')
+      # The relay marker too: it says which inbox received the message, and the history import's
+      # coverage reads it (Whatsapp::Session::Inbound::Coverage).
+      # The split-reply tag too, so the text that waits for this part sees it deleted and goes
+      # (Whatsapp::SplitReplyOrder).
+      # The origin of a row the move to replicas copied too: a rollback writes the deletion back on it.
+      deleted_attributes = message.content_attributes.slice('forwarded_message_id', Whatsapp::Groups::Admission::DELIVERED_BY,
+                                                            Whatsapp::SplitReplyOrder::KEY,
+                                                            Whatsapp::Groups::ReplicaMigration::Copier::MIGRATED_FROM)
                                   .merge(deleted: true, pending_source_id: message.pending_source_id).compact
       message.update!(content: I18n.t('conversations.messages.deleted'), content_type: :text, content_attributes: deleted_attributes)
       message.attachments.destroy_all
@@ -58,7 +66,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   # no longer available.
   def fetch_media
     history_media = Whatsapp::Session::HistoryMedia
-    return head :unprocessable_entity unless @conversation.inbox.channel.try(:session_provider?) && history_media.pending?(message)
+    return head :unprocessable_entity unless history_media.consent_inbox(message)&.channel.try(:session_provider?) && history_media.pending?(message)
 
     history_media.enqueue(message)
     head :accepted
@@ -108,6 +116,25 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
 
   private
 
+  # A message already on WhatsApp is edited or revoked in its group, which a membership holding
+  # no group id cannot name (Whatsapp::Groups::SendAs.group_id).
+  def check_group_address!
+    return if message.source_id.blank?
+    return unless @conversation.inbox.channel.is_a?(Channel::Whatsapp)
+    return render json: { error: I18n.t('errors.whatsapp.group_replica_read_only') }, status: :unprocessable_entity if replica_read_only?
+
+    Whatsapp::Groups::SendAs.ensure_group_address!(@conversation)
+  rescue Whatsapp::Groups::SendAs::UnknownGroup => e
+    render json: { error: e.message }, status: :unprocessable_entity
+  end
+
+  # A WhatsApp group replica (Whatsapp::Groups::Replicas) whose inbox no longer answers there changes
+  # nothing on WhatsApp either: no edit, no revoke.
+  def replica_read_only?
+    Whatsapp::Groups::Replicas.conversation?(@conversation) &&
+      (@conversation.contact.blocked? || !Whatsapp::Groups::Replicas.reply_open?(@conversation))
+  end
+
   def translation_provider
     'google_translate'
   end
@@ -122,7 +149,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   end
 
   def message_finder
-    @message_finder ||= MessageFinder.new(@conversation, params)
+    @message_finder ||= MessageFinder.new(@conversation, params, user_context: pundit_user)
   end
 
   # A retry clears the failure, not what the message is. A pending contact-info request keeps the marker
@@ -130,7 +157,12 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   # what it is. An email keeps its recipients, its subject and the forward it carries: without them the
   # resend would go to the contact as a plain reply. It also keeps upstream's `email_quote_appended`, or
   # a transcript would strip a quote the agent wrote in the thread's shape.
-  RETRY_KEPT_CONTENT_ATTRIBUTES = %w[forwarded_message_id to_emails cc_emails bcc_emails email email_quote_appended].freeze
+  # split_reply: a retried audio is still a part of its reply, and the text after it waits for it
+  # (Whatsapp::SplitReplyOrder).
+  # `group_migrated_from`: the system row a WhatsApp group reply moved to a replica came from, which a
+  # rollback of the move gives the send back to (Whatsapp::Groups::ReplicaMigration::Rollback, #1142).
+  RETRY_KEPT_CONTENT_ATTRIBUTES = %W[forwarded_message_id to_emails cc_emails bcc_emails email email_quote_appended
+                                     split_reply #{Whatsapp::Groups::ReplicaMigration::Copier::MIGRATED_FROM}].freeze
 
   def retry_content_attributes
     return message.content_attributes if message.content_attributes.dig('whatsapp_contact_info', 'type') == 'request'

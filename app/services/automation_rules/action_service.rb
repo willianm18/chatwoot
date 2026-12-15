@@ -7,6 +7,11 @@ class AutomationRules::ActionService < ActionService
   end
 
   def perform
+    # Nothing a rule does reaches a WhatsApp group's conversation the upgrade keeps in the system inbox,
+    # which nobody sees: not only its sends, also a webhook or a transcript of it. A monitor's rule with no
+    # condition runs without the condition filter that refuses it (#1142).
+    return if group_staging?
+
     # The activity messages the actions trigger are rendered as each change commits, in the thread's
     # locale. A rule runs in Sidekiq, where that is the locale of whoever enqueued the event (English
     # for an inbound message) or the process default, so the account's is named here. No
@@ -43,6 +48,11 @@ class AutomationRules::ActionService < ActionService
     Messages::MessageBuilder.new(nil, @conversation, params).perform
   end
 
+  # A WhatsApp group's conversation the upgrade still keeps in the system inbox (#1138).
+  def group_staging?
+    Whatsapp::Groups::SystemInbox.system?(@conversation.inbox)
+  end
+
   def send_webhook_event(webhook_url)
     payload = @conversation.webhook_data.merge(event: "automation_event.#{@rule.event_name}")
     WebhookJob.perform_later(webhook_url[0], payload)
@@ -53,6 +63,12 @@ class AutomationRules::ActionService < ActionService
 
     params = { content: message[0], private: false, content_attributes: { automation_rule_id: @rule.id } }
     Messages::MessageBuilder.new(nil, @conversation, params).perform
+  end
+
+  def send_interactive_list(params)
+    return if conversation_a_tweet?
+
+    AutomationRules::InteractiveListService.new(rule: @rule, conversation: @conversation, params: params[0]).perform
   end
 
   def add_private_note(message)

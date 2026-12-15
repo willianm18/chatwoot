@@ -50,7 +50,12 @@ class Whatsapp::Session::Outbound::MessageSender
   def conversation = message.conversation
   def reaction? = message.content_attributes['is_reaction'].present?
 
+  # A group is the one the conversation's membership names, never the contact's editable
+  # identifier or phone, which could point the reply at a private chat.
   def recipient
+    group_id = Whatsapp::Groups::SendAs.group_id(conversation)
+    return model::Address.group(group_id) if group_id
+
     model::Address.for_contact(conversation.contact)
   end
 
@@ -102,10 +107,17 @@ class Whatsapp::Session::Outbound::MessageSender
     target = conversation.messages.find_by(source_id: external_id)
     return if target.nil?
 
-    model::Commands::Quoted.new(
-      id: target.source_id, from_me: target.outgoing?,
-      participant: (model::Address.for_contact(target.sender) if recipient.group? && target.incoming?)
-    )
+    from_me = target.outgoing?
+    model::Commands::Quoted.new(id: target.source_id, from_me: from_me, participant: (target_participant(target) unless from_me))
+  end
+
+  # Who wrote a group message this number did not: a participant, or another number of the account,
+  # whose message is a row of its own in this replica, incoming from its participant contact
+  # (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR).
+  def target_participant(target)
+    return unless recipient.group?
+
+    model::Address.for_contact(target.sender) if target.incoming?
   end
 
   # A reaction is not a message of its own on WhatsApp: it points at one. Chatwoot
@@ -115,10 +127,11 @@ class Whatsapp::Session::Outbound::MessageSender
     target = Message.find_by(id: message.content_attributes['in_reply_to'])
     return mark_unsupported if target.nil?
 
+    from_me = target.outgoing?
     result = backend.react_message(
       model::Commands::MessageReact.new(
-        message_id: reserved_id, to: recipient, target_id: target.source_id, target_from_me: target.outgoing?,
-        target_participant: (model::Address.for_contact(target.sender) if recipient.group? && target.incoming?),
+        message_id: reserved_id, to: recipient, target_id: target.source_id, target_from_me: from_me,
+        target_participant: (target_participant(target) unless from_me),
         emoji: message.outgoing_content
       )
     )

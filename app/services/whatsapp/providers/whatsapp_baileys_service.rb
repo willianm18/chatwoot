@@ -397,26 +397,81 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     raise ProviderUnavailableError unless process_response(response)
   end
 
+  # Synced through this channel's number, whatever inbox the group's conversation is kept in (the
+  # account's system inbox, Whatsapp::Groups::SystemInbox).
   def sync_group(conversation, soft: false)
     group_contact = conversation.contact
-    inbox = conversation.inbox
+    inbox = whatsapp_channel.inbox
 
-    return true if conversation.contact_inbox&.group_left?
+    return false unless syncs_here?(group_contact, inbox)
 
     metadata = group_metadata(group_contact.identifier)
     raise ProviderUnavailableError, 'Could not fetch group metadata' if metadata.blank?
 
+    # Everything the provider is asked for is asked first, and only the writes run under the
+    # group's lock, which turning it on or off takes too, and only while the group is kept: the
+    # roster files every member as a contact, which a group that is off must not do
+    # (Whatsapp::Groups::Admission). False when it was skipped.
+    remote = fetch_group_extras(group_contact, soft)
+    participants = apply_while_kept(group_contact, inbox) { apply_group_metadata(group_contact, inbox, metadata, remote) }
+    return false if participants.nil?
+
+    participants.each { |entry| try_update_participant_avatar(entry[:contact]) } unless soft
+    true
+  end
+
+  # Nothing is fetched or applied otherwise, and the caller announces nothing: this number left
+  # the group, or the group is not kept (checked again under the lock before any write).
+  def syncs_here?(group_contact, inbox)
+    row = group_contact.contact_inboxes.find_by(inbox_id: inbox.id)
+    return false if row.nil? || row.group_left?
+
+    Whatsapp::Groups::Admission.kept?(group_contact)
+  end
+
+  def fetch_group_extras(group_contact, soft)
+    return {} if soft
+
+    {
+      invite_code: safely_fetched { group_invite_code(group_contact.identifier) },
+      join_requests: safely_fetched { group_join_requests(group_contact.identifier) }
+    }
+  end
+
+  def safely_fetched
+    yield
+  rescue StandardError => e
+    Rails.logger.error "Failed to fetch group details: #{e.message}"
+    nil
+  end
+
+  # Answers the participants it filed, or nil when the group stopped being kept. The writes run
+  # under the group's lock and the group contact's row lock, which turning the group off and
+  # blocking it take to commit, so neither lands halfway through a roster however long it takes.
+  def apply_while_kept(group_contact, inbox)
+    Whatsapp::Groups::SystemInbox.under_group_lock(group_contact.reload, ttl: Whatsapp::Session::Inbound::Locks::GROUP_SYNC_LOCK_TTL) do
+      group_contact.with_lock do
+        next unless syncs_here?(group_contact, inbox)
+
+        yield
+      end
+    end
+  end
+
+  def apply_group_metadata(group_contact, inbox, metadata, remote)
     update_group_contact_info(group_contact, metadata)
     persist_group_settings(group_contact, metadata)
-    persist_invite_code(group_contact) unless soft
-    persist_pending_join_requests(group_contact, inbox) unless soft
-    Channels::Whatsapp::BaileysUpdateGroupAvatarJob.perform_later(group_contact) unless soft
+    persist_invite_code(group_contact, remote[:invite_code]) if remote.key?(:invite_code)
+    persist_pending_join_requests(group_contact, inbox, remote[:join_requests]) if remote.key?(:join_requests)
+    Channels::Whatsapp::BaileysUpdateGroupAvatarJob.perform_later(group_contact) if remote.present?
 
-    participant_contacts = build_participant_contacts(metadata[:participants], inbox, skip_avatars: soft)
+    # In one order every sync shares, so two groups filing the same new people at once take
+    # their rows in the same sequence instead of waiting on each other.
+    participants = Array(metadata[:participants]).sort_by { |participant| [participant[:phoneNumber].to_s, participant[:id].to_s] }
+    participant_contacts = build_participant_contacts(participants, inbox, skip_avatars: true)
     sync_group_members(group_contact, participant_contacts)
     persist_sync_status(group_contact)
-
-    true
+    participant_contacts
   end
 
   def media_url(media_id)
@@ -568,17 +623,19 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
   # `messaging-history.set` webhook, typed ON_DEMAND, and only if it is awake to answer at
   # all; `count` is a hint the phone routinely overshoots.
   def request_history(contact, count: nil, before: nil)
-    anchor = before || oldest_stored_message(contact)
     jid = history_jid(contact)
-    return false if anchor.blank? || anchor.source_id.blank? || jid.blank?
+    return false if jid.blank?
+
+    key = history_anchor_key(before || oldest_stored_message(contact), jid)
+    return false if key.nil?
 
     response = HTTParty.post(
       "#{provider_url}/connections/#{whatsapp_channel.phone_number}/fetch-message-history",
       headers: api_headers,
       body: {
         count: (count || HISTORY_REQUEST_COUNT).to_i.clamp(1, HISTORY_REQUEST_COUNT),
-        oldestMsgKey: { id: anchor.source_id, remoteJid: jid, fromMe: anchor.outgoing? },
-        oldestMsgTimestamp: history_anchor_timestamp(anchor)
+        oldestMsgKey: { id: key[:id], remoteJid: jid, fromMe: key[:from_me] },
+        oldestMsgTimestamp: key[:timestamp]
       }.to_json,
       **BAILEYS_REQUEST_OPTIONS
     )
@@ -761,6 +818,17 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
 
     phone = contact.phone_number.to_s.delete('+')
     "#{phone}@s.whatsapp.net" if phone.present?
+  end
+
+  # A stored message of the thread, or else where the import window ended for the chat
+  # (HistoryAnchors), so a thread whose dump was cut whole can still page back from it.
+  def history_anchor_key(anchor, jid)
+    if anchor.present? && anchor.source_id.present?
+      return { id: anchor.source_id, from_me: anchor.outgoing?, timestamp: history_anchor_timestamp(anchor) }
+    end
+
+    known = Whatsapp::Session::HistoryAnchors.read(whatsapp_channel.inbox, jid)
+    { id: known['id'], from_me: known['from_me'] == true, timestamp: known['timestamp'].to_i } if known
   end
 
   def oldest_stored_message(contact)
@@ -1142,17 +1210,15 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     group_contact.merge_json_column!(:additional_attributes, merge: { 'group_last_synced_at' => Time.current.to_i })
   end
 
-  def persist_invite_code(group_contact)
-    code = group_invite_code(group_contact.identifier)
+  def persist_invite_code(group_contact, code)
     return if code.blank?
 
     group_contact.merge_json_column!(:additional_attributes, merge: { 'invite_code' => code })
-  rescue StandardError => e
-    Rails.logger.error "Failed to fetch invite code for group #{group_contact.identifier}: #{e.message}"
   end
 
-  def persist_pending_join_requests(group_contact, inbox)
-    raw_requests = group_join_requests(group_contact.identifier)
+  def persist_pending_join_requests(group_contact, inbox, raw_requests)
+    return if raw_requests.nil?
+
     requests = raw_requests.filter_map do |req|
       contact = find_or_create_participant_contact({ id: req['jid'], phoneNumber: req['phone_number'] }, inbox)
       next if contact.blank?
@@ -1161,8 +1227,6 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     end
 
     group_contact.merge_json_column!(:additional_attributes, merge: { 'pending_join_requests' => requests })
-  rescue StandardError => e
-    Rails.logger.error "Failed to fetch pending join requests for group #{group_contact.identifier}: #{e.message}"
   end
 
   public
@@ -1300,7 +1364,10 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     invalid_payload
   ].freeze
 
+  # A group chat lock another job holds (a history import, a long roster) says nothing about
+  # the socket either. The constant is resolved at the call, not frozen in a list.
   def channel_error_exempt?(error)
+    return true if error.is_a?(Whatsapp::Session::Inbound::Locks::Busy)
     return false unless error.respond_to?(:code)
 
     NON_CHANNEL_DOWN_CODES.include?(error.code)
@@ -1325,8 +1392,15 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
   # "unknown" (the contact builder, the compose form's warning, the no-WhatsApp recheck), so a
   # 500 on one number lookup must not mark a working session 'close' and show the agent a
   # disconnected inbox. A connection that is really down is caught by the connection check.
+  #
+  # A send is covered at `send_message_request`, the call to the provider, and not at
+  # `send_message`, which first reads the attachment from storage and builds the payload. A
+  # failure there says nothing about the socket. With the storage bucket refusing reads, every
+  # send with an attachment marked a healthy inbox 'close', the next connection.update put it
+  # back to 'open', each SendReplyJob retry repeated the pair, and every flip reached every open
+  # dashboard (2026-12-03).
   with_error_handling :setup_channel_provider,
-                      :send_message,
+                      :send_message_request,
                       :toggle_typing_status,
                       :presence_subscribe,
                       :update_presence,
@@ -1341,4 +1415,6 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
                       :group_setting_update,
                       :group_join_approval_mode,
                       :group_member_add_mode
+
+  private :send_message_request
 end

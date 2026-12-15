@@ -1,7 +1,6 @@
 {
   "CONVERSATION": {
     "ANNOUNCEMENT_MODE_BANNER": "Only administrators are allowed to send messages in this group",
-    "GROUP_LEFT_BANNER": "You are no longer part of this group and cannot send messages in it",
     "GROUPS_DISABLED_BANNER": "Group messages are disabled. Enable full group support (free) to view and send messages.",
     "GROUPS_DISABLED_BANNER_NON_ADMIN": "Group messages are disabled. Contact your administrator to enable full group support.",
     "GROUPS_DISABLED_CTA": "Learn how to enable (free)",
@@ -11,8 +10,8 @@
       "SIGNATURE_LABEL_BOTTOM": "↑ Signature",
       "SIGNATURE_LABEL_BOTTOM_TOOLTIP": "The signature will be sent at the bottom of the message",
       "ANNOUNCEMENT_MODE_RESTRICTED": "Only administrators are allowed to send messages in this group",
-      "GROUP_LEFT_RESTRICTED": "You are no longer part of this group and cannot send messages in it",
-      "GROUPS_DISABLED_RESTRICTED": "Group messages are disabled — enable for free"
+      "GROUPS_DISABLED_RESTRICTED": "Group messages are disabled — enable for free",
+      "GROUP_REPLY_RESTRICTED": "Replies to this group do not go out from this conversation. See the notice above."
     },
     "REPLYBOX": {
       "SCHEDULE_SEND": "Schedule send",
@@ -157,6 +156,31 @@
     },
     "RICH": {
       "VIEW_OPTIONS": "View options"
+    },
+    "GROUP_SEND_AS": {
+      "LABEL": "Send as",
+      "SENT_VIA": "Sent via {inboxName}"
+    },
+    "GROUP_REPLY_NOTICE": {
+      "NUMBER_LEFT": "This inbox's number left the group, so this conversation can no longer be answered here.",
+      "UNSUPPORTED": "This inbox does not take part in WhatsApp groups, so this group conversation cannot be answered here.",
+      "GROUP_OFF": "This group is turned off in this inbox, so it cannot be answered through it. An administrator can turn it on in the inbox settings, Groups tab.",
+      "ELSEWHERE": "This group is answered in its own conversation, not in this one."
+    },
+    "SHOWN_INBOXES": "{count} inboxes",
+    "GROUP_REPLICAS": {
+      "ALSO_IN": "Also in",
+      "PANEL_TOGGLE": "{count} inboxes",
+      "PANEL_TITLE": "This group in your inboxes",
+      "UNASSIGNED": "Unassigned",
+      "ASSIGNEE": "Assignee",
+      "RESOLVE": "Resolve",
+      "REOPEN": "Reopen",
+      "OPEN_IN_INBOX": "Open in this inbox",
+      "NUMBER_LEFT": "number left the group",
+      "NOTE_IN": "Note in {inboxName}",
+      "ACTION_ERROR": "Could not update the conversation in {inboxName}",
+      "MACRO_TARGET_UNAVAILABLE": "Could not load the conversation in the inbox picked under \"Send as\", so the macro did not run. Try again."
     }
   },
   "CONVERSATION_SIDEBAR": {

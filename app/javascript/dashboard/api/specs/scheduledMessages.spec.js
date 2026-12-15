@@ -1,6 +1,7 @@
 import ScheduledMessagesAPI, {
   buildScheduledMessagePayload,
 } from '../scheduledMessages';
+import { buildRecurringScheduledMessagePayload } from '../recurringScheduledMessages';
 
 describe('#ScheduledMessagesAPI', () => {
   describe('#buildScheduledMessagePayload', () => {
@@ -28,6 +29,26 @@ describe('#ScheduledMessagesAPI', () => {
 
       expect(formPayload).toBeInstanceOf(FormData);
       expect(formPayload.get('content')).toEqual('Hello');
+    });
+
+    it('carries no group number, in either format', () => {
+      expect(
+        buildScheduledMessagePayload({ content: 'Hi', sendAsInboxId: 7 })
+          .send_as_inbox_id
+      ).toBeUndefined();
+      expect(
+        buildRecurringScheduledMessagePayload({
+          content: 'Hi',
+          sendAsInboxId: 7,
+        }).send_as_inbox_id
+      ).toBeUndefined();
+
+      const formPayload = buildRecurringScheduledMessagePayload({
+        content: 'Hi',
+        sendAsInboxId: 7,
+        attachment: new Blob(['test'], { type: 'text/plain' }),
+      });
+      expect(formPayload.get('send_as_inbox_id')).toBeNull();
     });
   });
 

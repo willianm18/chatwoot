@@ -3,6 +3,8 @@ require 'rails_helper'
 # The connector's slices: one chat each, typed by `sync`, with the chat's name and whether
 # the phone has anything older.
 RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
+  include_context 'with groups kept by the inbox that sees them first'
+
   let(:channel) { create(:channel_whatsapp, provider: 'native', validate_provider_config: false, sync_templates: false) }
   let(:inbox) { channel.inbox }
   let(:model) { Whatsapp::Session::Model }
@@ -193,6 +195,20 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
       deliver(slice([historical('3EB0UNASKED', 30.days.ago)], sync: 'full', exhausted: true))
 
       expect(inbox.messages.where(source_id: '3EB0UNASKED')).to be_empty
+      expect(exhausted?(thread)).to be(false)
+    end
+
+    # The window cuts a dump on standing consent, and what it cut is what the button fetches,
+    # so a cut dump cannot say the chat is done either, even on a slice that kept everything:
+    # an earlier slice of the same chat may be the one the window cut.
+    it 'does not mark the chat from a dump the window cuts' do
+      channel.update!(provider_config: channel.provider_config.merge('history_sync' => true, 'history_sync_days' => 3))
+      thread = threads_of(a_contact, phone, %i[open]).first
+      cover!(1.hour.ago)
+
+      deliver(slice([historical('3EB0INSIDE', 1.day.ago)], sync: 'full', exhausted: true))
+
+      expect(inbox.messages.where(source_id: '3EB0INSIDE')).to be_present
       expect(exhausted?(thread)).to be(false)
     end
 
@@ -472,7 +488,10 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
 
       expect(inbox.contact_inboxes.find_by(source_id: unnamed.id).contact.name).to eq('Grupo WAC 407')
       expect(inbox.contact_inboxes.find_by(source_id: named.id).contact.name).to eq('Nome Antigo')
-      expect(inbox.messages.where(source_id: %w[3EB0G11 3EB0G12 3EB0G21 3EB0G22]).count).to eq(4)
+      # Filed in the groups' conversations, kept in the account's system inbox.
+      filed = Message.where(source_id: %w[3EB0G11 3EB0G12 3EB0G21 3EB0G22])
+      expect(filed.count).to eq(4)
+      expect(filed.pluck(:inbox_id).uniq).to eq([Whatsapp::Groups::SystemInbox.find(inbox.account).id])
     end
   end
 

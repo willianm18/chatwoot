@@ -4,11 +4,12 @@ class Api::V1::Accounts::Contacts::ConversationsController < Api::V1::Accounts::
   # Scoped to a conversation, this returns it with the ones created around it: the in-thread
   # navigation walks the whole history and never needs more than that.
   def index
-    @conversations = if params[:conversation_id].present?
-                       conversation_with_neighbours(params[:conversation_id])
-                     else
-                       permitted_conversations.order(last_activity_at: :desc, id: :desc).limit(RESULTS_PER_PAGE)
-                     end
+    conversations = if params[:conversation_id].present?
+                      conversation_with_neighbours(params[:conversation_id])
+                    else
+                      permitted_conversations.order(last_activity_at: :desc, id: :desc).limit(RESULTS_PER_PAGE)
+                    end
+    @conversations = Conversations::MessageSummaryLoader.new(conversations).perform
   end
 
   private
@@ -38,9 +39,19 @@ class Api::V1::Accounts::Contacts::ConversationsController < Api::V1::Accounts::
     comparison = direction == :older ? '<' : '>'
     order = direction == :older ? :desc : :asc
 
-    permitted_conversations
+    history_of(conversation)
       .where("(conversations.created_at, conversations.id) #{comparison} (?, ?)", conversation.created_at, conversation.id)
       .order(created_at: order, id: order)
       .first
+  end
+
+  # A WhatsApp group replica's history is its own inbox's: the group's replicas in the other inboxes are
+  # the same group through another number (Whatsapp::Groups::Replicas), not earlier conversations of it.
+  # The stored marker keeps that true for existing replicas after groups are switched off.
+  def history_of(conversation)
+    return permitted_conversations unless Whatsapp::Groups::Replicas.conversation?(conversation) ||
+                                          Whatsapp::Groups::Consolidation.group_replica?(conversation)
+
+    permitted_conversations.where(inbox_id: conversation.inbox_id)
   end
 end

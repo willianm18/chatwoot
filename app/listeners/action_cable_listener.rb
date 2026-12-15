@@ -77,7 +77,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def scheduled_message_created(event)
     scheduled_message = event.data[:scheduled_message]
     account = scheduled_message.account
-    tokens = user_tokens(account, scheduled_message.conversation.inbox.members)
+    tokens = inbox_user_tokens(scheduled_message.conversation)
 
     broadcast(account, tokens, SCHEDULED_MESSAGE_CREATED, scheduled_message.push_event_data)
   end
@@ -85,7 +85,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def scheduled_message_updated(event)
     scheduled_message = event.data[:scheduled_message]
     account = scheduled_message.account
-    tokens = user_tokens(account, scheduled_message.conversation.inbox.members)
+    tokens = inbox_user_tokens(scheduled_message.conversation)
 
     broadcast(account, tokens, SCHEDULED_MESSAGE_UPDATED, scheduled_message.push_event_data)
   end
@@ -93,7 +93,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def scheduled_message_deleted(event)
     scheduled_message = event.data[:scheduled_message]
     account = scheduled_message.account
-    tokens = user_tokens(account, scheduled_message.conversation.inbox.members)
+    tokens = inbox_user_tokens(scheduled_message.conversation)
 
     broadcast(account, tokens, SCHEDULED_MESSAGE_DELETED, scheduled_message.push_event_data)
   end
@@ -101,7 +101,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def recurring_scheduled_message_created(event)
     recurring = event.data[:recurring_scheduled_message]
     account = recurring.account
-    tokens = user_tokens(account, recurring.conversation.inbox.members)
+    tokens = inbox_user_tokens(recurring.conversation)
 
     broadcast(account, tokens, RECURRING_SCHEDULED_MESSAGE_CREATED, recurring.push_event_data)
   end
@@ -109,7 +109,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def recurring_scheduled_message_updated(event)
     recurring = event.data[:recurring_scheduled_message]
     account = recurring.account
-    tokens = user_tokens(account, recurring.conversation.inbox.members)
+    tokens = inbox_user_tokens(recurring.conversation)
 
     broadcast(account, tokens, RECURRING_SCHEDULED_MESSAGE_UPDATED, recurring.push_event_data)
   end
@@ -117,17 +117,15 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def recurring_scheduled_message_deleted(event)
     recurring = event.data[:recurring_scheduled_message]
     account = recurring.account
-    tokens = user_tokens(account, recurring.conversation.inbox.members)
+    tokens = inbox_user_tokens(recurring.conversation)
 
     broadcast(account, tokens, RECURRING_SCHEDULED_MESSAGE_DELETED, recurring.push_event_data)
   end
 
   def first_reply_created(event)
     message, account = extract_message_and_account(event)
-    conversation = message.conversation
-    tokens = user_tokens(account, conversation.inbox.members)
 
-    broadcast(account, tokens, FIRST_REPLY_CREATED, message.push_event_data)
+    broadcast(account, inbox_user_tokens(message.conversation), FIRST_REPLY_CREATED, message.push_event_data)
   end
 
   def conversation_created(event)
@@ -173,12 +171,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   end
 
   def assignee_changed(event)
-    # Model callbacks identify automatic assignment (auto-assignment or automation
-    # rules) by performed_by. The V2 AssignmentService also dispatches an event with
-    # user (the assigned agent, NOT the performer). Neither requires inferring
-    # automation from a missing Current.user.
-    automatic_assignment = [Inbox, AssignmentPolicy, AutomationRule].include?(event.data[:performed_by].class) || event.data[:user].present?
-    broadcast_to_inbox_members(event, ASSIGNEE_CHANGED, automatic_assignment: automatic_assignment)
+    broadcast_to_inbox_members(event, ASSIGNEE_CHANGED, automatic_assignment: automatic_assignment?(event))
   end
 
   def team_changed(event)
@@ -255,7 +248,15 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def broadcast_to_inbox_members(event, event_name, **metadata)
     conversation, account = extract_conversation_and_account(event)
 
-    broadcast(account, user_tokens(account, conversation.inbox.members), event_name, conversation.push_event_data.merge(metadata))
+    broadcast(account, inbox_user_tokens(conversation), event_name, conversation.push_event_data.merge(metadata))
+  end
+
+  # Model callbacks identify automatic assignment (auto-assignment or automation
+  # rules) by performed_by. The V2 AssignmentService also dispatches an event with
+  # user (the assigned agent, NOT the performer). Neither requires inferring
+  # automation from a missing Current.user.
+  def automatic_assignment?(event)
+    [Inbox, AssignmentPolicy, AutomationRule].include?(event.data[:performed_by].class) || event.data[:user].present?
   end
 
   # Pins are personal, so the event only reaches the sessions of the agent who pinned the conversation.
@@ -290,7 +291,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   # subset of the agents', never a fresher read. `metadata` is per-event (eg. `event_metadata`)
   # and survives the contact's narrowing.
   def broadcast_conversation_event(conversation, event_name, metadata = {})
-    widget_tokens, client_tokens = split_contact_tokens(session_contact_inboxes(conversation.contact_inbox))
+    widget_tokens, client_tokens = split_contact_tokens(conversation_contact_inboxes(conversation))
     # The web widget has no handler for conversation.updated
     widget_tokens = [] if event_name == CONVERSATION_UPDATED
     payload = conversation.push_event_data.merge(metadata)
@@ -327,12 +328,18 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   end
 
   # Web widget sessions get the widget payload, Client API sessions the contact's copy.
+  # No client session is served by the WhatsApp groups system inbox, whatever .177.1 let an integration open there (#1097).
   def split_contact_tokens(contact_inboxes)
+    contact_inboxes = contact_inboxes.reject { |contact_inbox| contact_inbox.inbox.try(:whatsapp_groups_system?) }
     widget_inboxes, client_inboxes = contact_inboxes.partition { |contact_inbox| contact_inbox.inbox.web_widget? }
     [widget_inboxes.filter_map(&:pubsub_token), client_inboxes.filter_map(&:pubsub_token)]
   end
 
+  # A WhatsApp group's conversation the upgrade still keeps in the system inbox is seen by nobody
+  # (#1138), administrators included, so nothing about it is pushed to the dashboard.
   def inbox_user_tokens(conversation)
+    return [] if system_inbox_conversation?(conversation)
+
     user_tokens(conversation.account, conversation.inbox.members)
   end
 
@@ -343,7 +350,17 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   end
 
   def typing_contact_inboxes(conversation, user)
-    user.is_a?(Contact) ? [] : [conversation.contact_inbox]
+    user.is_a?(Contact) || system_inbox_conversation?(conversation) ? [] : [conversation.contact_inbox]
+  end
+
+  def conversation_contact_inboxes(conversation)
+    system_inbox_conversation?(conversation) ? [] : session_contact_inboxes(conversation.contact_inbox)
+  end
+
+  # No contact session is served by the WhatsApp groups system inbox (#1097), nor expanded from it to
+  # the contact's sessions elsewhere.
+  def system_inbox_conversation?(conversation)
+    conversation.inbox.try(:whatsapp_groups_system?)
   end
 
   def user_tokens(account, agents)
@@ -353,7 +370,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   end
 
   def message_contact_inboxes(conversation, message)
-    return [] if message.private? || message.activity? || conversation.contact_inbox.nil?
+    return [] if message.private? || message.activity? || conversation.contact_inbox.nil? || system_inbox_conversation?(conversation)
 
     session_contact_inboxes(conversation.contact_inbox)
   end

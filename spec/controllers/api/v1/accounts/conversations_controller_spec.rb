@@ -706,7 +706,8 @@ RSpec.describe 'Conversations API', type: :request do
           builder = double
           allow(Rails.configuration.dispatcher).to receive(:dispatch)
           allow(ContactInboxBuilder).to receive(:new)
-            .with(contact: contact, inbox: inbox, source_id: nil, hmac_verified: false, validate_whatsapp_phone: true).and_return(builder)
+            .with(contact: contact, inbox: inbox, source_id: nil, hmac_verified: false, validate_whatsapp_phone: true,
+                  from_api: true).and_return(builder)
           allow(builder).to receive(:perform)
           expect(builder).to receive(:perform)
 
@@ -2490,6 +2491,19 @@ RSpec.describe 'Conversations API', type: :request do
       end.not_to have_enqueued_job(Whatsapp::Session::ConversationHistoryMediaJob)
 
       expect(response).to have_http_status(:unauthorized)
+    end
+
+    # Bug: a group's conversation is kept in the system inbox, an API inbox, and was refused there.
+    # Nobody opens a conversation of the system inbox since #1138, so nothing is fetched from it.
+    it 'fetches nothing for a group conversation kept in the system inbox' do
+      admin = create(:user, account: account, role: :administrator)
+      group = create(:conversation, account: account, inbox: Whatsapp::Groups::SystemInbox.for!(account), group_type: :group)
+
+      expect do
+        post "/api/v1/accounts/#{account.id}/conversations/#{group.display_id}/fetch_history_media", headers: admin.create_new_auth_token, as: :json
+      end.not_to have_enqueued_job(Whatsapp::Session::ConversationHistoryMediaJob)
+
+      expect(response).to have_http_status(:not_found)
     end
 
     it 'refuses an inbox the session layer does not serve' do

@@ -52,6 +52,8 @@ class ScheduledMessage < ApplicationRecord
   belongs_to :recurring_scheduled_message, optional: true
 
   has_one_attached :attachment
+  include AccountScopedAttachment
+  validates_attachment_within_account :attachment
 
   enum :status, { draft: 0, pending: 1, sent: 2, failed: 3, held: 4 }
 
@@ -90,7 +92,7 @@ class ScheduledMessage < ApplicationRecord
       status: status, scheduled_at: scheduled_at&.to_i,
       template_params: template_params, author_id: author_id,
       author_type: author_type, message_id: message_id,
-      hold_on_reply: hold_on_reply,
+      hold_on_reply: hold_on_reply, sent_via_inbox_id: sent_via_inbox_id, failure_reason: failure_reason,
       created_at: created_at.to_i, updated_at: updated_at.to_i
     }
   end

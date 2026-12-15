@@ -47,6 +47,8 @@ class RecurringScheduledMessage < ApplicationRecord
 
   has_many :scheduled_messages, dependent: :destroy
   has_one_attached :attachment
+  include AccountScopedAttachment
+  validates_attachment_within_account :attachment
 
   enum :status, { draft: 0, active: 1, completed: 2, cancelled: 3 }
 
@@ -92,7 +94,7 @@ class RecurringScheduledMessage < ApplicationRecord
       status: status, template_params: template_params,
       recurrence_rule: recurrence_rule, recurrence_description: recurrence_description,
       occurrences_sent: occurrences_sent, author_id: author_id, author_type: author_type,
-      hold_on_reply: hold_on_reply,
+      hold_on_reply: hold_on_reply, sent_via_inbox_id: sent_via_inbox_id,
       created_at: created_at.to_i, updated_at: updated_at.to_i
     }
   end

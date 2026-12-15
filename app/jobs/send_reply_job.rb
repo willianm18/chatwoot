@@ -146,6 +146,10 @@ class SendReplyJob < ApplicationJob
 
   def perform(message_id)
     message = Message.find(message_id)
+    return refuse_group_system_inbox(message) if Whatsapp::Groups::SystemInbox.system?(message.inbox)
+    # The text of a split WhatsApp reply goes after the audio it follows.
+    return ::SendReplyJob.set(wait: Whatsapp::SplitReplyOrder::WAIT).perform_later(message_id) if Whatsapp::SplitReplyOrder.wait?(message)
+
     channel_name = message.conversation.inbox.channel.class.to_s
 
     Captain::Conversation::AgentMessageTranslationService.new(message: message).perform if message.content_attributes['translation_pending']
@@ -159,6 +163,18 @@ class SendReplyJob < ApplicationJob
   end
 
   private
+
+  # The WhatsApp groups system inbox sends nothing since #1138, and its Api channel would hand the message
+  # to the email notification instead. A phone's echo the provider filed there is already out; a reply an
+  # older release queued there is marked failed, so it does not sit on "sent". So are the copies the
+  # move to replicas made of it (#1142), which are what the agent sees and resends from.
+  def refuse_group_system_inbox(message)
+    return if message.source_id.present? || message.private? || !(message.outgoing? || message.template?)
+
+    reason = I18n.t('errors.whatsapp.group_thread_moved')
+    Whatsapp::Session::Inbound::StatusTransition.fail_send(message, reason)
+    Whatsapp::Groups::ReplicaMigration.copies_of(message).each { |copy| Whatsapp::Session::Inbound::StatusTransition.fail_send(copy, reason) }
+  end
 
   def send_on_facebook_page(message)
     if message.conversation.additional_attributes['type'] == 'instagram_direct_message'

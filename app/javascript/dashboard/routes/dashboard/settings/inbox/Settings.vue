@@ -28,6 +28,7 @@ import BandwidthConfiguration from './settingsPage/BandwidthConfiguration.vue';
 import InboxReconnectionRequired from './components/InboxReconnectionRequired.vue';
 import VoiceConfigurationPage from './settingsPage/VoiceConfigurationPage.vue';
 import WhatsappCallingPage from './settingsPage/WhatsappCallingPage.vue';
+import WhatsappGroupsPage from './settingsPage/WhatsappGroupsPage.vue';
 import CustomerSatisfactionPage from './settingsPage/CustomerSatisfactionPage.vue';
 import CollaboratorsPage from './settingsPage/CollaboratorsPage.vue';
 import BotConfiguration from './components/BotConfiguration.vue';
@@ -62,6 +63,7 @@ import Widget from 'dashboard/modules/widget-preview/components/Widget.vue';
 import AccessToken from 'dashboard/routes/dashboard/settings/profile/AccessToken.vue';
 import { copyTextToClipboard } from 'shared/helpers/clipboard';
 import { META_RESTRICTION_STATUS_URL } from 'dashboard/constants/globals';
+import { hasCapability, CAPABILITIES } from 'dashboard/helper/whatsappSession';
 
 export default {
   components: {
@@ -74,6 +76,7 @@ export default {
     InboxReconnectionRequired,
     VoiceConfigurationPage,
     WhatsappCallingPage,
+    WhatsappGroupsPage,
     CustomerSatisfactionPage,
     FacebookReauthorize,
     GreetingsEditor,
@@ -363,6 +366,17 @@ export default {
           {
             key: 'calls-configuration',
             name: this.$t('INBOX_MGMT.TABS.CALLS'),
+          },
+        ];
+      }
+
+      // Which of this number's WhatsApp groups are filed, and where.
+      if (hasCapability(this.inbox, CAPABILITIES.GROUPS)) {
+        visibleToAllChannelTabs = [
+          ...visibleToAllChannelTabs,
+          {
+            key: 'whatsapp-groups',
+            name: this.$t('INBOX_MGMT.TABS.WHATSAPP_GROUPS'),
           },
         ];
       }
@@ -1684,6 +1698,9 @@ export default {
               onTabChange(tabs.findIndex(tab => tab.key === 'business-hours'))
             "
           />
+        </div>
+        <div v-if="selectedTabKey === 'whatsapp-groups'">
+          <WhatsappGroupsPage :key="inbox.id" :inbox="inbox" />
         </div>
         <div v-if="selectedTabKey === 'csat'">
           <CustomerSatisfactionPage :inbox="inbox" />

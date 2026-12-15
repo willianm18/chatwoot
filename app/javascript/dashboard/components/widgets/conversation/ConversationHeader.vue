@@ -5,6 +5,9 @@ import { useStore } from 'vuex';
 import { useElementSize } from '@vueuse/core';
 import BackButton from '../BackButton.vue';
 import InboxName from '../InboxName.vue';
+import GroupReplicaLinks from './GroupReplicaLinks.vue';
+import GroupReplicasPanel from './GroupReplicasPanel.vue';
+import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import MoreActions from './MoreActions.vue';
 import Avatar from 'next/avatar/Avatar.vue';
 import SLACardLabel from './components/SLACardLabel.vue';
@@ -16,6 +19,7 @@ import { useInbox } from 'dashboard/composables/useInbox';
 import { useAlert } from 'dashboard/composables';
 import { useI18n } from 'vue-i18n';
 import { copyTextToClipboard } from 'shared/helpers/clipboard';
+import { shownInbox } from 'dashboard/helper/shownInbox';
 
 const props = defineProps({
   chat: {
@@ -94,8 +98,24 @@ const inbox = computed(() => {
   return store.getters['inboxes/getInbox'](inboxId);
 });
 
+// A WhatsApp group's conversation is kept in a hidden inbox, which is never named (#1091): the
+// header names the real inboxes the reader sees the group through, the numbers it can reply on, also
+// for a reader with a single inbox.
+const isGroup = computed(() => props.chat?.group_type === 'group');
+// Opened outside an inbox's own list, a WhatsApp group's replica is the group's consolidated view
+// (#1131), whose panel takes the place of the "Also in" links.
+const isConsolidatedGroup = computed(() =>
+  isConsolidatedChat(store.state.conversations, props.chat)
+);
+const headerInbox = computed(() =>
+  shownInbox(props.chat, store.getters['inboxes/getInbox'], count =>
+    t('CONVERSATION.SHOWN_INBOXES', { count })
+  )
+);
 const hasMultipleInboxes = computed(
-  () => store.getters['inboxes/getInboxes'].length > 1
+  () =>
+    !!headerInbox.value.id &&
+    (isGroup.value || store.getters['inboxes/getInboxes'].length > 1)
 );
 
 const hasSlaPolicyId = computed(
@@ -159,7 +179,19 @@ const copyConversationId = async () => {
             {{ `#${chat.id}` }}
           </button>
           <span v-if="hasMultipleInboxes">•</span>
-          <InboxName v-if="hasMultipleInboxes" :inbox="inbox" class="!mx-0" />
+          <InboxName
+            v-if="hasMultipleInboxes"
+            :inbox="headerInbox"
+            class="!mx-0"
+          />
+          <GroupReplicasPanel
+            v-if="isGroup && isConsolidatedGroup"
+            :chat="chat"
+          />
+          <GroupReplicaLinks
+            v-else-if="isGroup && chat.group_replica"
+            :conversation-id="chat.id"
+          />
           <span v-if="mailSubject">•</span>
           <span
             v-if="mailSubject"

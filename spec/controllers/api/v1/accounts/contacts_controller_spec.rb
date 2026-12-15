@@ -823,8 +823,9 @@ RSpec.describe 'Contacts API', type: :request do
     context 'when it is an authenticated user' do
       # The refresh runs through a session, so the inbox it runs as is the agent's own.
       it 'enqueues SyncGroupJob as the inbox the agent is on and returns accepted' do
-        whatsapp_channel = create(:channel_whatsapp, account: account, validate_provider_config: false, sync_templates: false)
-        create(:contact_inbox, contact: contact, inbox: whatsapp_channel.inbox, source_id: '12345678901234567890')
+        whatsapp_channel = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false)
+        create(:contact_inbox, contact: contact, inbox: whatsapp_channel.inbox, source_id: '12345678901234567890', group_enabled: true)
+        Whatsapp::Groups::SystemInbox.row_for!(contact)
         create(:inbox_member, user: agent, inbox: whatsapp_channel.inbox)
 
         post "/api/v1/accounts/#{account.id}/contacts/#{contact.id}/sync_group",
@@ -853,22 +854,44 @@ RSpec.describe 'Contacts API', type: :request do
       # inboxes. Syncing through whichever came first can run the refresh over a session
       # that is not even connected, and it is not the one the agent is looking at.
       context 'when the group is in two inboxes' do
-        let(:first) { create(:channel_whatsapp, account: account, validate_provider_config: false, sync_templates: false) }
-        let(:second) { create(:channel_whatsapp, account: account, validate_provider_config: false, sync_templates: false) }
+        let(:first) { create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false) }
+        let(:second) { create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false) }
 
         before do
-          create(:contact_inbox, contact: contact, inbox: first.inbox, source_id: '12345678901234567890')
+          create(:contact_inbox, contact: contact, inbox: first.inbox, source_id: '12345678901234567890', group_enabled: true)
           create(:contact_inbox, contact: contact, inbox: second.inbox, source_id: '12345678901234567890')
+          Whatsapp::Groups::SystemInbox.row_for!(contact)
           create(:inbox_member, user: agent, inbox: first.inbox)
           create(:inbox_member, user: agent, inbox: second.inbox)
         end
 
         it 'syncs through the inbox the caller named' do
           post "/api/v1/accounts/#{account.id}/contacts/#{contact.id}/sync_group",
+               params: { inbox_id: first.inbox.id }, headers: agent.create_new_auth_token, as: :json
+
+          expect(response).to have_http_status(:accepted)
+          expect(Contacts::SyncGroupJob).to have_been_enqueued.with(contact, channel: first)
+        end
+
+        # While the group is kept, any number still in it syncs it, the group on in its inbox or not
+        # (Whatsapp::Groups::Admission.sync_row), and a request is not rerouted through an inbox the
+        # caller did not name.
+        it 'syncs through a named inbox the group is off in, whose number is still in it' do
+          post "/api/v1/accounts/#{account.id}/contacts/#{contact.id}/sync_group",
                params: { inbox_id: second.inbox.id }, headers: agent.create_new_auth_token, as: :json
 
           expect(response).to have_http_status(:accepted)
           expect(Contacts::SyncGroupJob).to have_been_enqueued.with(contact, channel: second)
+        end
+
+        it 'refuses a named inbox whose number left the group' do
+          ContactInbox.find_by!(contact: contact, inbox: second.inbox).mark_group_left!
+
+          post "/api/v1/accounts/#{account.id}/contacts/#{contact.id}/sync_group",
+               params: { inbox_id: second.inbox.id }, headers: agent.create_new_auth_token, as: :json
+
+          expect(response).to have_http_status(:bad_request)
+          expect(Contacts::SyncGroupJob).not_to have_been_enqueued
         end
 
         it 'refuses to guess when the caller names none' do

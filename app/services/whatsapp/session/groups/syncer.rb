@@ -46,16 +46,32 @@ class Whatsapp::Session::Groups::Syncer
     # members that left or overwriting `group_left`.
     return apply(@info) if @info.present?
 
-    Whatsapp::Session::Inbound::Locks.with_chat_lock(
-      inbox, group_address&.id, ttl: Whatsapp::Session::Inbound::Locks::GROUP_SYNC_LOCK_TTL
-    ) { apply(fetch_info) }
+    Whatsapp::Groups::SystemInbox.under_group_lock(group_contact, ttl: Whatsapp::Session::Inbound::Locks::GROUP_SYNC_LOCK_TTL) do
+      apply_fetched if filed_here?
+    end
   end
 
   private
 
   def inbox = channel.inbox
 
+  # Read under the group's lock, which turning it on or off takes too: a fetched roster files
+  # every member as a contact, which only a group that is kept does, and only through a number
+  # still in it (Whatsapp::Groups::Admission).
+  def filed_here?
+    row = group_contact_inbox
+    row.present? && !row.group_left? && Whatsapp::Groups::Admission.kept?(group_contact) && Whatsapp::Groups::Admission.handles_groups?(inbox)
+  end
+
   def group_contact_inbox = group_contact.contact_inboxes.find_by(inbox_id: inbox.id)
+
+  # Asked again once the roster is in hand, under the contact's row lock: blocking the group
+  # does not take the group's lock, and a block that landed during the fetch must not file the
+  # members anyway (the Baileys path does the same).
+  def apply_fetched
+    info = fetch_info
+    group_contact.with_lock { apply(info) if filed_here? }
+  end
 
   def apply(info)
     return if info.blank?

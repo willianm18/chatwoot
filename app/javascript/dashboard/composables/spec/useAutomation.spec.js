@@ -221,6 +221,21 @@ describe('useAutomation', () => {
     ]);
   });
 
+  it('starts an interactive list action with one empty option', () => {
+    const { resetAction, automation } = useAutomation();
+    automation.value = {
+      event_name: 'message_created',
+      conditions: [],
+      actions: [{ action_name: 'send_interactive_list', action_params: [] }],
+    };
+
+    resetAction(0);
+
+    expect(automation.value.actions[0].action_params).toEqual([
+      { body: '', button_text: '', items: [{ title: '', description: '' }] },
+    ]);
+  });
+
   // Every trigger is seeded and every trigger is asserted over, both driven by the object itself
   // rather than by a list typed here, so a trigger added tomorrow is covered instead of being the
   // thing that breaks this. Which triggers receive the attributes is read from the same constant the
@@ -283,6 +298,30 @@ describe('useAutomation', () => {
     ]);
   });
 
+  // An account attribute named group_type predates the built-in condition (#1049): the form keeps
+  // the account's, so a saved rule on it is not read, or saved back, as the built-in one.
+  it('drops the built-in group type condition when an account attribute takes its key', () => {
+    const { manifestCustomAttributes, automationTypes } = useAutomation();
+
+    const builtIn = { key: 'group_type', name: 'GROUP_TYPE' };
+    const standard = { key: 'message_type', name: 'Message Type' };
+    automationTypes.conversation_created = { conditions: [standard, builtIn] };
+    const custom = {
+      key: 'group_type',
+      name: 'Group type',
+      customAttributeType: 'conversation_attribute',
+    };
+    automationHelper.generateCustomAttributeTypes.mockReturnValue([]);
+    automationHelper.generateCustomAttributes.mockReturnValue([custom]);
+
+    manifestCustomAttributes();
+
+    expect(automationTypes.conversation_created.conditions).toEqual([
+      standard,
+      custom,
+    ]);
+  });
+
   // The edit trigger is defined as the creation trigger's conditions and actions, and that is a
   // product decision rather than an accident of how the constant is built. It used to be literally
   // the same object, and that identity was the only thing carrying the account's custom attributes
@@ -291,9 +330,13 @@ describe('useAutomation', () => {
   it('offers the edit trigger the same conditions as the creation trigger, without sharing an object', () => {
     const { automationTypes } = useAutomation();
 
-    expect(automationTypes.message_edited).toEqual(
-      automationTypes.message_created
-    );
+    // Except the group type condition, which is offered on the creation trigger only (#1049).
+    expect(automationTypes.message_edited).toEqual({
+      ...automationTypes.message_created,
+      conditions: automationTypes.message_created.conditions.filter(
+        ({ key }) => key !== 'group_type'
+      ),
+    });
     expect(automationTypes.message_edited).not.toBe(
       automationTypes.message_created
     );

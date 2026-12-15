@@ -233,13 +233,33 @@ class ConversationApi extends ApiClient {
     });
   }
 
+  // The same WhatsApp group's conversations in the other inboxes this user may open
+  // (Whatsapp::Groups::Replicas).
+  getGroupReplicas(conversationId) {
+    return axios.get(`${this.url}/${conversationId}/group_replicas`);
+  }
+
+  // Every replica of the group this user may open, the conversation itself included, with each
+  // one's state, for the group's consolidated view (Whatsapp::Groups::Consolidation, #1131).
+  getConsolidatedGroupReplicas(conversationId) {
+    return axios.get(`${this.url}/${conversationId}/group_replicas`, {
+      params: { consolidated: true },
+    });
+  }
+
+  markGroupReplicasSeen(conversationId) {
+    return axios.post(`${this.url}/${conversationId}/group_replicas/seen`);
+  }
+
   requestContactInfo(conversationId) {
     return axios.post(`${this.url}/${conversationId}/contact_info_request`);
   }
 
-  updateCustomAttributes({ conversationId, customAttributes }) {
+  // `merge` updates only the keys sent and keeps the others the conversation has saved.
+  updateCustomAttributes({ conversationId, customAttributes, merge = false }) {
     return axios.post(`${this.url}/${conversationId}/custom_attributes`, {
       custom_attributes: customAttributes,
+      ...(merge ? { merge: true } : {}),
     });
   }
 

@@ -3,6 +3,7 @@ import { ref, computed, h, shallowRef, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAccount } from 'dashboard/composables/useAccount';
 import { useConfig } from 'dashboard/composables/useConfig';
+import { useMapGetter } from 'dashboard/composables/store';
 import { useOperators } from 'dashboard/components-next/filter/operators';
 import NextButton from 'dashboard/components-next/button/Button.vue';
 import SidePanel from 'dashboard/components-next/side-panel/SidePanel.vue';
@@ -22,6 +23,7 @@ import {
   AUTOMATION_RULE_EVENTS,
   AUTOMATION_ACTION_TYPES,
   CAPTAIN_CONDITION,
+  GROUP_TYPE_CONDITION,
   DEFAULT_DELAY_MINUTES,
 } from './constants';
 import AutomationRunTypeSelector from './components/AutomationRunTypeSelector.vue';
@@ -121,6 +123,10 @@ const allowsMonitorEvents = computed(
 const allowsCaptainConditions = computed(() =>
   isCloudFeatureEnabled(FEATURE_FLAGS.CAPTAIN_CLASSIFIER)
 );
+const globalConfig = useMapGetter('globalConfig/get');
+const groupsEnabled = computed(
+  () => !!globalConfig.value?.baileysWhatsappGroupsEnabled
+);
 
 // The wait lives here rather than in the wait section so that switching between the two run
 // types doesn't discard a duration the user already typed in.
@@ -144,8 +150,26 @@ const statusOptions = computed(() =>
     .map(option => ({ value: option.id, label: option.name }))
 );
 
-const inboxOptions = computed(
-  () => props.getConditionDropdownValues('inbox_id') || []
+// The inboxes a saved condition names that the account no longer offers (useEditableAutomation),
+// shown with a neutral name so the rule stays readable, editable and savable (#1091).
+const withUnavailableInboxes = options => {
+  const known = options.map(option => option.id);
+  const missing = (automation.value?.conditions || [])
+    .filter(condition => condition.attribute_key === 'inbox_id')
+    .flatMap(condition => [condition.values].flat())
+    // The instant editor keeps option objects and the wait editor raw ids (AutomationWaitCondition),
+    // so a value is read either way.
+    .map(value => (value && typeof value === 'object' ? value.id : value))
+    .filter(id => id != null && id !== '' && !known.includes(id))
+    .map(id => ({ id, name: t('AUTOMATION.CONDITION.UNAVAILABLE_INBOX') }));
+  const unique = missing.filter(
+    (option, index) => missing.findIndex(o => o.id === option.id) === index
+  );
+  return [...options, ...unique];
+};
+
+const inboxOptions = computed(() =>
+  withUnavailableInboxes(props.getConditionDropdownValues('inbox_id') || [])
 );
 
 const cloneConditions = conditions => JSON.parse(JSON.stringify(conditions));
@@ -245,11 +269,10 @@ const getTranslatedAttributes = (type, event) => {
 };
 
 const eventName = computed(() => automation.value?.event_name);
-const usesCaptainCondition = computed(() =>
+const usesCondition = key =>
   automation.value.conditions.some(
-    condition => condition.attribute_key === CAPTAIN_CONDITION.key
-  )
-);
+    condition => condition.attribute_key === key
+  );
 
 const filterTypes = computed(() => {
   const event = eventName.value;
@@ -258,11 +281,14 @@ const filterTypes = computed(() => {
   // A type the account can no longer use stays while the rule still has it, so the saved row
   // renders, but it cannot be picked again.
   const isUnavailable = attr =>
-    attr.key === CAPTAIN_CONDITION.key && !allowsCaptainConditions.value;
+    (attr.key === CAPTAIN_CONDITION.key && !allowsCaptainConditions.value) ||
+    (attr.key === GROUP_TYPE_CONDITION.key &&
+      !attr.customAttributeType &&
+      !groupsEnabled.value);
   const attributes = getTranslatedAttributes(
     props.automationTypes,
     event
-  ).filter(attr => !isUnavailable(attr) || usesCaptainCondition.value);
+  ).filter(attr => !isUnavailable(attr) || usesCondition(attr.key));
 
   return attributes.map(attr => {
     if (attr.disabled) {
@@ -270,7 +296,9 @@ const filterTypes = computed(() => {
     }
 
     const mappedInputType = INPUT_TYPE_MAP[attr.inputType] || 'plainText';
-    const options = props.getConditionDropdownValues(attr.key) || [];
+    const dropdown = props.getConditionDropdownValues(attr.key) || [];
+    const options =
+      attr.key === 'inbox_id' ? withUnavailableInboxes(dropdown) : dropdown;
 
     const filterOperators = (attr.filterOperators || []).map(op => {
       const enriched = operators.value[op.value];

@@ -1,7 +1,6 @@
 {
   "CONVERSATION": {
     "ANNOUNCEMENT_MODE_BANNER": "Apenas administradores têm permissão para enviar mensagens neste grupo",
-    "GROUP_LEFT_BANNER": "Você não faz mais parte deste grupo e não pode enviar mensagens nele",
     "GROUPS_DISABLED_BANNER": "As mensagens de grupo estão desativadas. Ative o suporte completo a grupos (gratuito) para ver e enviar mensagens.",
     "GROUPS_DISABLED_BANNER_NON_ADMIN": "As mensagens de grupo estão desativadas. Entre em contato com o administrador para ativar o suporte completo a grupos.",
     "GROUPS_DISABLED_CTA": "Saiba como ativar (gratuito)",
@@ -11,8 +10,8 @@
       "SIGNATURE_LABEL_BOTTOM": "↑ Assinatura",
       "SIGNATURE_LABEL_BOTTOM_TOOLTIP": "A assinatura será enviada no final da mensagem",
       "ANNOUNCEMENT_MODE_RESTRICTED": "Apenas administradores têm permissão para enviar mensagens neste grupo",
-      "GROUP_LEFT_RESTRICTED": "Você não faz mais parte deste grupo e não pode enviar mensagens nele",
-      "GROUPS_DISABLED_RESTRICTED": "As mensagens de grupo estão desativadas — ative gratuitamente"
+      "GROUPS_DISABLED_RESTRICTED": "As mensagens de grupo estão desativadas — ative gratuitamente",
+      "GROUP_REPLY_RESTRICTED": "Respostas a este grupo não saem por esta conversa. Veja o aviso acima."
     },
     "REPLYBOX": {
       "SCHEDULE_SEND": "Agendar envio",
@@ -157,6 +156,31 @@
     },
     "RICH": {
       "VIEW_OPTIONS": "Ver opções"
+    },
+    "GROUP_SEND_AS": {
+      "LABEL": "Enviar como",
+      "SENT_VIA": "Enviada por {inboxName}"
+    },
+    "GROUP_REPLY_NOTICE": {
+      "NUMBER_LEFT": "O número desta caixa saiu do grupo, então esta conversa não pode mais ser respondida aqui.",
+      "UNSUPPORTED": "Esta caixa não participa de grupos do WhatsApp, então esta conversa de grupo não pode ser respondida aqui.",
+      "GROUP_OFF": "Este grupo está desligado nesta caixa, então não dá para responder por ela. Um administrador pode ligar o grupo nas configurações da caixa, aba Grupos.",
+      "ELSEWHERE": "Este grupo é respondido na conversa dele, não nesta."
+    },
+    "SHOWN_INBOXES": "{count} caixas de entrada",
+    "GROUP_REPLICAS": {
+      "ALSO_IN": "Também em",
+      "PANEL_TOGGLE": "{count} caixas",
+      "PANEL_TITLE": "Este grupo nas suas caixas",
+      "UNASSIGNED": "Sem responsável",
+      "ASSIGNEE": "Responsável",
+      "RESOLVE": "Resolver",
+      "REOPEN": "Reabrir",
+      "OPEN_IN_INBOX": "Abrir nesta caixa",
+      "NUMBER_LEFT": "número saiu do grupo",
+      "NOTE_IN": "Nota em {inboxName}",
+      "ACTION_ERROR": "Não foi possível atualizar a conversa em {inboxName}",
+      "MACRO_TARGET_UNAVAILABLE": "Não foi possível carregar a conversa da caixa escolhida em \"Enviar como\", então a macro não foi executada. Tente de novo."
     }
   },
   "CONVERSATION_SIDEBAR": {

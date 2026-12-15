@@ -4,6 +4,8 @@ class RoomChannel < ApplicationCable::Channel
   end
 
   def subscribed
+    return reject if groups_system_session?
+
     # TODO: should we only do ensure stream  if current account is present?
     # for now going ahead with guard clauses in update_subscription and broadcast_presence
     current_user
@@ -11,6 +13,7 @@ class RoomChannel < ApplicationCable::Channel
     ensure_stream
     update_subscription
     broadcast_presence
+    refresh_inboxes_of_legacy_dashboard
   end
 
   def update_presence
@@ -19,6 +22,16 @@ class RoomChannel < ApplicationCable::Channel
   end
 
   private
+
+  # A dashboard opened before `GET /inboxes/provider_connections` existed refetches its inbox list
+  # on each subscription instead, see Whatsapp::Session::LegacyDashboardRefresh.
+  def refresh_inboxes_of_legacy_dashboard
+    return unless @current_account.present? && @current_user.is_a?(User)
+    return if params[:provider_connections]
+
+    cache_keys = Whatsapp::Session::LegacyDashboardRefresh.cache_keys(@current_account, @current_user)
+    transmit({ event: 'account.cache_invalidated', data: { cache_keys: cache_keys, account_id: @current_account.id } }) if cache_keys
+  end
 
   def broadcast_presence
     return if @current_account.blank?
@@ -51,6 +64,12 @@ class RoomChannel < ApplicationCable::Channel
 
   def pubsub_token
     @pubsub_token ||= params[:pubsub_token]
+  end
+
+  # A contact session of the WhatsApp groups system inbox, which .177.1 could open as an ordinary API
+  # inbox (#1097): the inbox holds every group of the account, and none of it is a contact's to hear.
+  def groups_system_session?
+    params[:user_id].blank? && ContactInbox.joins(:inbox).exists?(pubsub_token: pubsub_token, inboxes: { whatsapp_groups_system: true })
   end
 
   def current_user
