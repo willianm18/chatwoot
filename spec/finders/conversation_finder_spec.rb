@@ -514,5 +514,36 @@ describe ConversationFinder do
         expect(result[:conversations]).to include(non_archived)
       end
     end
+
+    # The group consolidation puts its own tab counter in front of the finder's: an archived replica
+    # must stay out of it, and a group archived in two inboxes is one archived entry.
+    describe 'archived WhatsApp groups in a consolidated list' do
+      let(:group) { create(:contact, account: account, identifier: '120363000000000078@g.us', group_type: :group, name: 'Obra') }
+      let(:whatsapp_inboxes) do
+        %w[+5511900000081 +5511900000082].map do |phone|
+          create(:channel_whatsapp, account: account, phone_number: phone, provider: 'baileys', validate_provider_config: false,
+                                    received_messages: false).inbox
+        end
+      end
+      let!(:replicas) do
+        whatsapp_inboxes.map do |whatsapp_inbox|
+          create(:inbox_member, user: user_1, inbox: whatsapp_inbox)
+          row = ContactInbox.create!(inbox: whatsapp_inbox, contact: group, source_id: '120363000000000078', group_enabled: true)
+          create(:conversation, account: account, inbox: whatsapp_inbox, contact: group, contact_inbox: row, group_type: :group,
+                                assignee: user_1, custom_archived: true)
+        end
+      end
+
+      around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
+      it 'keeps the archived group out of the tab counts and counts it once as archived' do
+        without_group = described_class.new(user_1, { status: 'open', inbox_id: inbox.id }).perform[:count]
+        consolidated = described_class.new(user_1, { status: 'open' }).perform[:count]
+
+        expect(consolidated[:mine_count]).to eq(without_group[:mine_count])
+        expect(consolidated[:all_count]).to eq(without_group[:all_count])
+        expect(consolidated[:archived_count]).to eq(1)
+      end
+    end
   end
 end

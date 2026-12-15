@@ -22,7 +22,7 @@ class ConversationFinder
   def perform
     set_up
 
-    mine_count, unassigned_count, all_count = set_count_for_all_conversations
+    mine_count, unassigned_count, all_count = count_outside_archive
     assigned_count = all_count - unassigned_count
     archived = archived_count
 
@@ -47,7 +47,7 @@ class ConversationFinder
   def perform_meta_only
     set_up
 
-    mine_count, unassigned_count, all_count, = set_count_for_all_conversations
+    mine_count, unassigned_count, all_count, = count_outside_archive
     assigned_count = all_count - unassigned_count
 
     {
@@ -171,8 +171,13 @@ class ConversationFinder
     ActiveModel::Type::Boolean.new.cast(params[:archived]) || false
   end
 
+  # A WhatsApp group is one entry in a consolidated list however many of its replicas are archived,
+  # so it counts once there too.
   def archived_count
-    @archived_count_scope.where(custom_archived: true).count
+    archived = @archived_count_scope.where(custom_archived: true)
+    return archived.count unless Whatsapp::Groups::Consolidation.list?(params)
+
+    archived.unscope(:order).pick(Arel.sql("COUNT(DISTINCT #{Whatsapp::Groups::Consolidation::KEY_SQL})")) || 0
   end
 
   def filter_by_archived
@@ -204,19 +209,34 @@ class ConversationFinder
     @conversations = @conversations.where(contact_inboxes: { source_id: params[:source_id] })
   end
 
-  def set_count_for_all_conversations
-    non_archived = @conversations.where(custom_archived: false)
-    return legacy_count_for_all_conversations(non_archived) if non_archived.limit_value || non_archived.offset_value || non_archived.eager_loading?
+  # The tab badges count only what the normal tabs list. Narrowing @conversations around the call
+  # keeps every counter out of the archive: this class's and the one the WhatsApp group
+  # consolidation (ConversationFinder::GroupConsolidation) puts in front of it.
+  def count_outside_archive
+    scope = @conversations
+    @conversations = scope.where(custom_archived: false)
+    set_count_for_all_conversations
+  ensure
+    @conversations = scope
+  end
 
-    non_archived.unscope(:order).pick(
+  def set_count_for_all_conversations
+    return legacy_count_for_all_conversations if @conversations.limit_value || @conversations.offset_value || @conversations.eager_loading?
+
+    counts = @conversations.unscope(:order).pick(
       Arel.sql("COUNT(*) FILTER (WHERE assignee_id = #{current_user.id})"),
       Arel.sql('COUNT(*) FILTER (WHERE assignee_id IS NULL AND assignee_agent_bot_id IS NULL)'),
       Arel.sql('COUNT(*)')
-    ) || [0, 0, 0]
+    )
+    counts || [0, 0, 0]
   end
 
-  def legacy_count_for_all_conversations(non_archived)
-    [non_archived.assigned_to(current_user).count, non_archived.unassigned.count, non_archived.count]
+  def legacy_count_for_all_conversations
+    [
+      @conversations.assigned_to(current_user).count,
+      @conversations.unassigned.count,
+      @conversations.count
+    ]
   end
 
   def current_page

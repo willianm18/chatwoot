@@ -91,10 +91,10 @@ RSpec.describe 'Conversation Forwards API', type: :request do
       expect(response.parsed_body['payload']).to eq([])
     end
 
-    it 'includes a group with a thread on the source inbox and flags it' do
+    it 'includes a group that is on in the source inbox and flags it' do
       group = create(:contact, account: account, name: 'Grupo Financeiro', phone_number: nil,
                                group_type: :group, identifier: '120363000000000000@g.us')
-      create(:contact_inbox, contact: group, inbox: inbox, source_id: '120363000000000000')
+      create(:contact_inbox, contact: group, inbox: inbox, source_id: '120363000000000000', group_enabled: true)
 
       get contacts_api_v1_account_conversation_forwards_url(account_id: account.id, conversation_id: conversation.display_id),
           params: { q: 'Grupo' },
@@ -113,6 +113,22 @@ RSpec.describe 'Conversation Forwards API', type: :request do
       group = create(:contact, account: account, name: 'Grupo Externo', phone_number: nil,
                                group_type: :group, identifier: '120363999999999999@g.us')
       create(:contact_inbox, contact: group, inbox: other_inbox, source_id: '120363999999999999')
+
+      get contacts_api_v1_account_conversation_forwards_url(account_id: account.id, conversation_id: conversation.display_id),
+          params: { q: 'Grupo' },
+          headers: agent.create_new_auth_token,
+          as: :json
+
+      expect(response.parsed_body['payload']).to eq([])
+    end
+
+    it 'excludes a group that is off in the source inbox or that its number left' do
+      hidden = create(:contact, account: account, name: 'Grupo Oculto', phone_number: nil,
+                                group_type: :group, identifier: '120363000000000001@g.us')
+      create(:contact_inbox, contact: hidden, inbox: inbox, source_id: '120363000000000001', group_enabled: false)
+      left = create(:contact, account: account, name: 'Grupo Saiu', phone_number: nil,
+                              group_type: :group, identifier: '120363000000000002@g.us')
+      create(:contact_inbox, contact: left, inbox: inbox, source_id: '120363000000000002', group_enabled: true, group_left_at: 1.day.ago)
 
       get contacts_api_v1_account_conversation_forwards_url(account_id: account.id, conversation_id: conversation.display_id),
           params: { q: 'Grupo' },

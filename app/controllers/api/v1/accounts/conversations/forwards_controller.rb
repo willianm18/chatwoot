@@ -8,7 +8,8 @@ class Api::V1::Accounts::Conversations::ForwardsController < Api::V1::Accounts::
       conversation: @conversation,
       message_ids: Array(permitted_params[:message_ids]),
       target_contact: target_contact,
-      user: Current.user
+      user: Current.user,
+      source_conversations: Whatsapp::Groups::Consolidation.visible_replicas(@conversation, pundit_user)
     ).perform
 
     render json: { conversation_id: target.display_id }
@@ -26,8 +27,10 @@ class Api::V1::Accounts::Conversations::ForwardsController < Api::V1::Accounts::
                   Contact.none
                 else
                   # Reachable targets are individuals with a phone (to derive a source_id)
-                  # or groups (addressed by their already-synced JID thread).
-                  reachable = Contact.where.not(phone_number: [nil, '']).or(Contact.where(group_type: :group))
+                  # or groups (addressed by their already-synced JID thread) this inbox's number
+                  # is still in, with the group on here.
+                  open_group = Contact.where(group_type: :group).where(contact_inboxes: { group_enabled: true, group_left_at: nil })
+                  reachable = Contact.where.not(phone_number: [nil, '']).or(open_group)
                   @conversation.inbox.contacts
                                .where('contacts.name ILIKE :q OR contacts.phone_number ILIKE :q', q: "%#{query}%")
                                .merge(reachable)

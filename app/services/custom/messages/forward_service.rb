@@ -6,7 +6,10 @@
 # Accepts a list of message ids from the start so the Phase 2 multi-select UI needs no
 # backend change — it only has to send more ids.
 class Custom::Messages::ForwardService
-  pattr_initialize [:conversation!, :message_ids!, :target_contact!, :user!]
+  # `source_conversations` are where the forwarded messages may live: the conversation itself, or,
+  # for a WhatsApp group read in its consolidated timeline, every replica the person sees, since a
+  # message shown there can be any replica's row.
+  pattr_initialize [:conversation!, :message_ids!, :target_contact!, :user!, :source_conversations]
 
   FORWARDABLE_FILE_TYPES = %w[image audio video file].freeze
 
@@ -44,7 +47,8 @@ class Custom::Messages::ForwardService
   # Keeps the order the caller listed, and refuses the whole request if any id is not
   # forwardable — a partial forward is worse than an error the agent can act on.
   def load_forwardable_messages!
-    messages = conversation.messages.where(id: message_ids).index_by(&:id)
+    sources = source_conversations.presence || [conversation]
+    messages = Message.where(conversation_id: sources.map(&:id), id: message_ids).index_by(&:id)
     message_ids.map do |id|
       message = messages[id.to_i]
       raise ArgumentError, "Message #{id} is not in this conversation" if message.blank?
@@ -78,12 +82,10 @@ class Custom::Messages::ForwardService
   # with and without the 9th digit, so `phone_number.delete('+')` can miss the source_id
   # the existing contact_inbox already holds and open a duplicate conversation.
   def resolve_target_conversation!
+    return resolve_group_conversation! if target_contact.group_type_group?
+
     existing = target_contact.conversations.where(inbox: source_inbox).order(:created_at).last
     return existing if existing
-
-    # A group is addressed only by its already-synced thread; there is no phone to build a
-    # new contact_inbox from, so refuse rather than fall into the individual builder below.
-    raise ArgumentError, 'This group has no conversation on this inbox to forward into' if target_contact.group_type_group?
 
     contact_inbox = ::ContactInboxWithContactBuilder.new(
       inbox: source_inbox,
@@ -97,6 +99,25 @@ class Custom::Messages::ForwardService
     raise ArgumentError, 'Could not resolve a WhatsApp contact for the target' if contact_inbox.blank?
 
     ::ConversationBuilder.new(params: {}, contact_inbox: contact_inbox).perform
+  end
+
+  # A group is addressed only by its already-synced thread; there is no phone to build a new
+  # contact_inbox from. Where groups file in replicas (Whatsapp::Groups::Replicas), that thread is
+  # the inbox's replica, and only while the inbox's number is still in the group with the group on
+  # there: the inbox's older group conversations are read-only.
+  def resolve_group_conversation!
+    if Whatsapp::Groups::Replicas.group?(target_contact)
+      replica = Conversation.group_replicas.where(account_id: source_inbox.account_id, inbox: source_inbox, contact: target_contact)
+                            .order(:id).last
+      return replica if replica && Whatsapp::Groups::Replicas.reply_open?(replica)
+
+      raise ArgumentError, 'This group cannot receive messages from this inbox'
+    end
+
+    existing = target_contact.conversations.where(inbox: source_inbox).order(:created_at).last
+    return existing if existing
+
+    raise ArgumentError, 'This group has no conversation on this inbox to forward into'
   end
 
   def forward(message, target_conversation)
